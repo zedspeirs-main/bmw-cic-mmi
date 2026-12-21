@@ -14,6 +14,7 @@
 #define CPL_VERSION "2026.12.15"
 #define CPL_DIR                                                                \
   "/mnt/hbdebug/cpl" /* HDD: binaries + MFi identity (installer) */
+#define CPL_LANG_HU_ON CPL_DIR "/language.hu" /* exists = force Hungarian plugin text */
 #define CPL_LOGS_ON CPL_DIR "/logs.on" /* exists = logging enabled */
 #define CPL_DUMP_ON                                                            \
   CPL_DIR "/dump.on" /* exists (with logs.on) = dump H.264 stream to           \

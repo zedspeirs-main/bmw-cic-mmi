@@ -26,6 +26,7 @@
 #define AAP_STOP      "/dev/shmem/aap.stop"         /* RAM: asks cicaalive to stop */
 #define AAP_SEED      "/dev/shmem/aap.seed"         /* RAM: entropy chaining (CIC has no /dev/random) */
 /* Optional read-only overrides (never created by the plugin): */
+#define AAP_LANG_HU_ON AAP_DIR "/language.hu" /* exists = force Hungarian plugin text */
 #define AAP_KEYMAP    AAP_DIR "/keymap.txt"         /* lines "cic_key android_key" */
 #define AAP_VLEAD_TXT AAP_DIR "/vlead_ms.txt"       /* video lead in ms */
 /* Video layout requested from the phone: 800x480 stream, AA draws its UI in a 720x360

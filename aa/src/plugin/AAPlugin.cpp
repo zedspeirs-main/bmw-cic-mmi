@@ -214,7 +214,14 @@ static void ui(bmw::PluginApp* a, unsigned m, const char* v) {
         return;
     }
     char b[200]; unsigned n = 0;
-    while (*p && n + 1 < sizeof b) { unsigned c = utf8_next(&p); b[n++] = (char)(c <= 0xffu ? c : '?'); }
+    while (*p && n + 1 < sizeof b) {
+        unsigned c = utf8_next(&p);
+        /* Latin-1 fallback: Hungarian double-acute letters have no Latin-1
+           representation. Keep them legible even without the wide API. */
+        if (c == 0x150u) c = 'O'; else if (c == 0x151u) c = 'o';
+        else if (c == 0x170u) c = 'U'; else if (c == 0x171u) c = 'u';
+        b[n++] = (char)(c <= 0xffu ? c : '?');
+    }
     b[n] = 0;
     UiGuard g; a->updateModel(m, b);
 }
@@ -1287,6 +1294,7 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
  * favourite button), on Connect and after every button press. It also re-reads the
  * audio mode for the next display start. */
 static void status_line(bmw::PluginApp* app) {
+    g_lang = aap_lang_select(g_lang_raw, file_exists(AAP_LANG_HU_ON));
     static const char* const kMode[MODE_COUNT] = {"Normal", "Centred", "Left", "Right", "Stretched", "Full screen"};
     g_iba_keep_audio = file_exists(AAP_AAUDIO_ON);
     static const char* const kBtnText[] = {"Connect", "Disconnect", "Zoom Mode", "Switch Audio", "Logging", "Autoconnect"};
@@ -1421,7 +1429,7 @@ static bool onLanguage(void* obj, const bmw::Parcel& parcel) {
     if ((int)v != g_lang_raw) {
         g_lang_raw = (int)v;
         alog_val("CIC language (mmi.language)", (int)v);
-        int l = aap_lang_from_cic((int)v);
+        int l = aap_lang_select((int)v, file_exists(AAP_LANG_HU_ON));
         if (l != g_lang) { g_lang = l; if (obj) status_line(static_cast<bmw::PluginApp*>(obj)); }
     }
     return true;

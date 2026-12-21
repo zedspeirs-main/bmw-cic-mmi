@@ -235,6 +235,9 @@ static void sh_ui(void* a, unsigned m, const char* v) {
 /* ---------------- page language (cpl_i18n.h) ---------------- */
 static volatile int sh_lang = CPL_LANG_EN;   /* column, from the CIC's mmi.language */
 static int sh_cic_lang = 0;                  /* the mmi.language number, 0 until one is read */
+static int sh_language_code() {
+    return cpl_lang_request(sh_cic_lang, sh_file_exists(CPL_LANG_HU_ON), sh_wide_ok);
+}
 static void sh_buttons(void* a) {
     for (int i = 0; i < 4; ++i) {   /* CPL_W_BTN_CONNECT.. in model order */
         char b[64];
@@ -350,7 +353,9 @@ static int load_hmi(void* app) {
 #endif
         if (ok) {
             if (sh_hmi_status && sh_own_status) sh_hmi_status(0, sh_own_status);   /* libcicplay takes over the line */
-            if (sh_hmi_lang && sh_cic_lang) sh_hmi_lang(sh_cic_lang);
+            int lang_code = sh_language_code();
+            sh_lang = cpl_lang_from_cic(lang_code);
+            if (sh_hmi_lang) sh_hmi_lang(lang_code);
         }
     }
     if (sh_lib_ready) pthread_mutex_unlock(sh_lib_mtx);
@@ -531,6 +536,17 @@ static ReadU32 sh_read_u32 = 0;
 static int sh_lang_model = 0;   /* 1 handler added, 2 asked for */
 /* The number in an update: readUInt32 first; if that is missing or gives nothing, the update read as text (as
  * vehicle.location is) with the number in decimal digits. */
+/* Keep the NOR shim and HDD library in the same language. The internal
+ * override is sent only by this shim; no unverified BMW ID is assigned. */
+static void sh_language_refresh(void* obj) {
+    int code = sh_language_code();
+    int lang = cpl_lang_from_cic(code);
+    if (lang == sh_lang) return;
+    sh_lang = lang;
+    if (obj) sh_buttons(obj);
+    if (sh_hmi_lang) sh_hmi_lang(code);
+    else if (obj) sh_status_line_pre(obj);
+}
 static bool onLanguage(void* obj, const bmw::Parcel& parcel) {
     static int logged_unreadable = 0;
     unsigned cic = 0;
@@ -544,17 +560,15 @@ static bool onLanguage(void* obj, const bmw::Parcel& parcel) {
         if (!logged_unreadable) { logged_unreadable = 1; sh_clog("mmi.language unreadable"); }
         return true;
     }
-    if ((int)cic == sh_cic_lang || !sh_wide_ok) return true;
-    sh_cic_lang = (int)cic;
-    sh_lang = cpl_lang_from_cic((int)cic);
-    sh_clog_val("mmi.language", (int)cic);
-    if (!obj) return true;
-    sh_buttons(obj);
-    if (!sh_hmi) sh_status_line_pre(obj);
-    else if (sh_hmi_lang) sh_hmi_lang((int)cic);   /* libcicplay re-sends the settings line and the newest status */
+    if ((int)cic != sh_cic_lang) {
+        sh_cic_lang = (int)cic;
+        sh_clog_val("mmi.language", (int)cic);
+    }
+    sh_language_refresh(obj);
     return true;
 }
 static void sh_language_request(void* app) {
+    sh_language_refresh(app);
     if (sh_lang_model != 1 || !app) return;
     sh_lang_model = 2;
     g_vd.activate(static_cast<bmw::PluginApp*>(app), DATA_LANGUAGE, true);
