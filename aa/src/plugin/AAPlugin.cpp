@@ -250,8 +250,9 @@ static fn_void g_aa_project = 0;
 static volatile int g_aa_polling = 0;
 static volatile int g_live_disp = 0;      /* AA video on screen */
 static volatile int g_live_user = 0;      /* user wants AA on screen */
-static volatile int g_focus_left = 0;     /* AA display was left by a focus loss (MENU, PDC...) */
-static long g_live_disp_ms = 0;
+#include "aa_resume.h"
+static AaResume g_resume;                /* HMI thread only; no static constructor */
+static volatile unsigned g_resume_serial = 0; /* Connect retry generation, HMI writes */
 
 /* ---------------- iDrive -> Android keycodes ---------------- */
 /* TerminalUI (car-verified): field11 low16 = key, high16 = detents; field12 != 0 = down.
@@ -276,7 +277,7 @@ static void keymap_load() {
     }
 }
 static void aa_forward_key(const unsigned* v, unsigned valid) {
-    if (!g_live_disp || !g_aa_input || !(valid & (1u << 11))) return;
+    if (!g_live_disp || !g_live_user || !g_aa_input || !(valid & (1u << 11))) return;
     unsigned key = v[11] & 0xffff, steps = v[11] >> 16; if (!steps) steps = 1;
     unsigned f12 = (valid & (1u << 12)) ? v[12] : 1;
     int down = f12 != 0;
@@ -305,28 +306,51 @@ static void key_sample(int focus, const KeyMap* map) {
             unsigned type = value->type();
             if (type == 16 || type == 19) {
                 values[i] = type == 19 ? reinterpret_cast<const unsigned char*>(container)[4] : container[1];
-                if ((i == 11 && type == 16) || ((i == 12 || i == 13) && type == 19)) valid |= 1u << i;
+                if ((i == 11 && type == 16) || ((i == 4 || i == 12 || i == 13) && type == 19)) valid |= 1u << i;
             }
         }
     }
     if (!focus) {
-        /* First key on the (empty) AA page after a focus loss: bring the picture back
-           instead of sending the key to the phone (fallback for the focus path below). */
-        if (g_focus_left && !g_live_user && g_aa_polling) { g_live_user = 1; g_focus_left = 0; alog("key -> resume AA display"); return; }
+        /* Only an actual TerminalUI key may resume an interrupted display. */
+        if ((valid & (1u << 11)) && g_aa_polling && !g_user_off && g_resume.key()) {
+            g_live_user = g_resume.desired; alog("key -> resume AA display"); return;
+        }
         aa_forward_key(values, valid);
         return;
     }
-    /* MENU / leaving our page while AA is shown -> back to the car UI (AA keeps running). */
-    if (g_live_disp) {
-        if ((unsigned long)(mono_ms() - g_live_disp_ms) > 2000UL) { g_live_user = 0; g_focus_left = 1; alog("focus lost -> leave AA display"); }
-        return;
+    /* Parameter 4 is a bool in the shared CIC CarPlay Map implementation.
+       A repeated gained event is not a loss, and unknown events do not toggle. */
+    int gained = (valid & (1u << 4)) ? (values[4] != 0) : -1;
+    alog_val("AA focus gained (-1 unknown)", gained);
+    if (g_aa_polling && !g_user_off && g_resume.focus(gained)) {
+        g_live_user = g_resume.desired;
+        alog(g_live_user ? "focus back -> resume AA display" : "focus lost -> leave AA display");
     }
-    /* Focus came back to the AA page (end of PDC/reverse camera, BACK from the menu, an
-       OPTION overlay closed...): resume the display by itself, the session never stopped. */
-    if (g_focus_left && g_aa_polling) { g_focus_left = 0; g_live_user = 1; alog("focus back -> resume AA display"); }
 }
 static bool onKeys(void*, const KeyMap& map) { key_sample(0, &map); return false; }
 static bool onFocus(void*, const KeyMap& map) { key_sample(1, &map); return false; }
+/* Event 11, parameter 23: CAbstractContainer visibility event, also used
+ * by the sibling CarPlay plugin. This catches returns without a focus event.
+ * Never reopen while the last explicit visibility event says hidden. */
+static bool onVisible(void*, const KeyMap& map) {
+    int visible = -1;
+    if (reinterpret_cast<const unsigned*>(&map)[1] != 0) {
+        unsigned key = 23, hash = 0;
+        const unsigned char* node = static_cast<const unsigned char*>(map.getAssocAt(key, hash));
+        if (node) {
+            const bmw::Variant* value = reinterpret_cast<const bmw::Variant*>(node + 12);
+            const unsigned* container = *reinterpret_cast<const unsigned* const*>(value);
+            if (container && value->type() == 19)
+                visible = reinterpret_cast<const unsigned char*>(container)[4] != 0;
+        }
+    }
+    alog_val("AA page visible (-1 unknown)", visible);
+    if (g_aa_polling && !g_user_off && g_resume.visibility(visible)) {
+        g_live_user = g_resume.desired;
+        alog(g_live_user ? "visible -> resume AA display" : "hidden -> leave AA display");
+    }
+    return false;
+}
 
 /* ======================= native HMI video route ======================= */
 #include "iba_state.h"
@@ -995,6 +1019,8 @@ static void* aux_thread(void*) {
 static unsigned long g_auto_mtx[16];
 static int g_auto_ready = 0, g_auto_shutdown = 1, g_auto_worker = 0, g_auto_joinable = 0, g_auto_tid = 0;
 static int g_auto_command = 0, g_auto_need_tick = 0, g_auto_abort = 0;
+static int g_auto_command_background = 0; // protected by g_auto_mtx
+static int g_auto_background_stop = 0; // HMI thread only
 static char g_auto_text[160];
 static AutoPlayer g_auto_player;
 static int auto_is_shutdown() {
@@ -1034,10 +1060,15 @@ struct NativeBackend {
     const char* last_message() { return g_iba_msg[0] ? g_iba_msg : "Could not complete the operation."; }
     void message(const char* s) {
         /* AA video on screen -> open our TerminalUI page (iDrive keys come to us). */
-        if (str_eq(s, "Player started.")) { g_live_disp = 1; g_live_disp_ms = mono_ms(); alog("display ON"); app->triggerEvent(EVENT_OPEN_AA); }
+        if (str_eq(s, "Player started.")) {
+            g_live_disp = 1; alog("display ON");
+            if (g_live_user && !g_user_off) {
+                g_resume.display_started(); app->triggerEvent(EVENT_OPEN_AA);
+            }
+        }
         else if (g_live_disp && (str_eq(s, "Stopped.") || str_eq(s, "Error; resources released.") || str_eq(s, "Stopping and releasing resources..."))) {
             g_live_disp = 0; alog("display OFF");
-            if (g_live_user) app->triggerEvent(EVENT_MAIN);
+            if (g_live_user && !g_auto_background_stop) app->triggerEvent(EVENT_MAIN);
         }
         auto_publish(s);
     }
@@ -1053,16 +1084,19 @@ struct NativeBackend {
 static void auto_tick(bmw::PluginApp* app) {
     pthread_mutex_lock(g_auto_mtx);
     int command = g_auto_command; g_auto_command = 0; int abort = g_auto_abort;
+    int background = g_auto_command_background;
     pthread_mutex_unlock(g_auto_mtx);
     NativeBackend b(app); long now = mono_ms();
     if (abort) { g_auto_player.phase = AUTO_BLOCKED; auto_publish("CIC not responding; restart the CIC."); }
     else {
-        if (command == 1) g_auto_player.begin(b, 0, now);
-        else if (command == 4) g_auto_player.stop(b, now);
-        g_auto_player.tick(b, now);
+        if (command == 1) { g_auto_background_stop = 0; g_auto_player.begin(b, 0, now); }
+        else if (command == 4) { g_auto_background_stop = background; g_auto_player.stop(b, now); }
+        if (g_live_user || g_auto_player.phase == AUTO_STOPPING) g_auto_player.tick(b, now);
     }
-    menu_hold(mono_ms());
-    geometry_hold(app);
+    /* Do not reassert video above a native interruption while teardown runs. */
+    if (g_live_user && g_auto_player.phase != AUTO_STOPPING) {
+        menu_hold(mono_ms()); geometry_hold(app);
+    }
     pthread_mutex_lock(g_auto_mtx);
     g_auto_need_tick = !g_auto_abort && g_auto_player.active();
     pthread_mutex_unlock(g_auto_mtx);
@@ -1093,17 +1127,17 @@ static void* auto_worker(void*) {
     }
 }
 /* command 1 = start display, 4 = stop display */
-static void auto_request(int command) {
-    if (!g_auto_ready || auto_is_shutdown()) return;
+static int auto_request(int command, int background = 0) {
+    if (!g_auto_ready || auto_is_shutdown()) return 0;
     int previous = 0;
     pthread_mutex_lock(g_auto_mtx);
     if (g_auto_worker) {
-        if (command == 4) { g_auto_command = 4; g_auto_abort = 0; }
+        if (command == 4) { g_auto_command = 4; g_auto_command_background = background; g_auto_abort = 0; }
         pthread_mutex_unlock(g_auto_mtx);
-        return;
+        return command == 4;
     }
     if (g_auto_joinable) { previous = g_auto_tid; g_auto_joinable = 0; }
-    g_auto_worker = 1; g_auto_command = command; g_auto_need_tick = 1; g_auto_abort = 0;
+    g_auto_worker = 1; g_auto_command = command; g_auto_command_background = background; g_auto_need_tick = 1; g_auto_abort = 0;
     pthread_mutex_unlock(g_auto_mtx);
     if (previous) pthread_join(previous, 0);
     pthread_mutex_lock(g_auto_mtx);
@@ -1111,6 +1145,7 @@ static void auto_request(int command) {
     if (rc) { g_auto_worker = 0; g_auto_need_tick = 0; g_auto_command = 0; }
     else g_auto_joinable = 1;
     pthread_mutex_unlock(g_auto_mtx);
+    return rc == 0;
 }
 static void auto_runtime_init() {
     if (!g_auto_ready) g_auto_ready = pthread_mutex_init(g_auto_mtx, 0) == 0;
@@ -1118,7 +1153,7 @@ static void auto_runtime_init() {
     if (!g_auto_ready || !g_iba_queue_ready) return;
     pthread_mutex_lock(g_iba_queue_mtx); ++g_iba_epoch; if (!g_iba_epoch) ++g_iba_epoch; pthread_mutex_unlock(g_iba_queue_mtx);
     pthread_mutex_lock(g_auto_mtx); g_auto_shutdown = 0; g_auto_worker = 0; g_auto_command = 0; g_auto_need_tick = 0; g_auto_abort = 0; g_auto_text[0] = 0; pthread_mutex_unlock(g_auto_mtx);
-    g_auto_player.reset();
+    g_auto_player.reset(); g_auto_background_stop = 0;
 }
 static void auto_runtime_shutdown() {
     if (!g_auto_ready) return;
@@ -1175,24 +1210,29 @@ static void status_show(bmw::PluginApp* app, const char* aa) {
 static void* aa_poll_thread(void*) {
     bmw::PluginApp* app = g_app;
     char st[96];
-    int live_req = 0;
-    g_live_user = 1; keymap_load();
+    AaDisplayDemand demand = {0};
+    unsigned seen_retry = g_resume_serial;
+    keymap_load();
     alog("=== AA session ===");
     if (!dsp_patch_ensure()) { ui(app, MODEL_STATUS, "Could not load the patched DSP (reinstall)"); }
     while (app) {
         sleep(1);
         status_show(app, snap(g_aa_status(), st, sizeof st));
-        int proj = g_aa_proj ? g_aa_proj() : 1;
-        int want = g_live_user && proj;
-        if (want && !live_req && live_video_ready()) {
-            live_req = 1; alog("AA video -> start display"); auto_request(1);
-        } else if (!want && live_req) {
-            live_req = 0; alog(proj ? "user left AA -> stop display" : "AA exit -> stop display");
-            auto_request(4);
-        }
         if (!g_aa_busy()) break;
+        int proj = g_aa_proj ? g_aa_proj() : 1;
+        int user_wants = g_live_user && !g_user_off;
+        int want = user_wants && proj;
+        unsigned retry = g_resume_serial;
+        if (retry != seen_retry && demand.manual_retry(auto_busy_control(), g_live_disp))
+            seen_retry = retry;
+        int cmd = demand.command(want, want && !demand.requested && live_video_ready());
+        if (cmd && auto_request(cmd, cmd == 4 && proj && !user_wants)) {
+            demand.accepted(cmd);
+            alog(cmd == 1 ? "AA video -> start display" :
+                 (proj ? "user left AA -> stop display" : "AA exit -> stop display"));
+        }
     }
-    if (live_req) { alog("AA ended -> stop display"); auto_request(4); }
+    if (demand.requested) { alog("AA ended -> stop display"); auto_request(4, !g_live_user); }
     char rs[160]; snap(g_aa_result(), rs, sizeof rs);
     status_show(app, rs[0] ? rs : snap(g_aa_status(), st, sizeof st));
     g_aa_polling = 0;
@@ -1208,12 +1248,11 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
     location_activate(app);
     keys_install();
     if (g_aa_polling) {             /* AA running in background -> bring it back */
-        g_live_user = 1;
+        g_resume.begin();
+        if (g_live_disp) g_resume.display_started();
+        g_live_user = 1; ++g_resume_serial;
         if (g_aa_proj && !g_aa_proj() && g_aa_project) g_aa_project();
-        /* Start the display right here as well: if the poll thread's earlier request was
-           dropped (worker still closing after a quick OPTION -> Connect), pressing Connect
-           again now always brings AA back. auto_request() ignores it while busy. */
-        if (!g_live_disp && live_video_ready()) auto_request(1);
+        /* Poll thread retries a rejected start until the old worker has closed. */
         return true;
     }
     if (auto_busy_control() || g_iba.owns_resources() || g_iba_layer || g_iba_source_changed) {
@@ -1238,8 +1277,8 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
     if (g_logs) mkdir(AAP_LOGDIR, 0755);
     int rc = g_aa_start();
     if (rc != 0) { ui(app, MODEL_STATUS, rc == 1 ? "Already running" : "Error starting AA"); return true; }
-    g_aa_polling = 1;
-    if (spawn(&aa_poll_thread) != 0) { g_aa_polling = 0; ui(app, MODEL_STATUS, "Error creating thread"); return true; }
+    g_resume.begin(); g_live_user = 1; g_aa_polling = 1;
+    if (spawn(&aa_poll_thread) != 0) { g_resume.cancel(); g_live_user = 0; g_aa_polling = 0; ui(app, MODEL_STATUS, "Error creating thread"); return true; }
     ui(app, MODEL_STATUS, "Connect the phone via USB...");
     return true;
 }
@@ -1271,6 +1310,7 @@ static bool onPageFocus(void* obj, const KeyMap&) {
  * closes AA, the poll thread sees the session end and stops the display. A later
  * Connect works without re-plugging the cable (libcicaa V59/V60). */
 static bool onDisconnect(void*, const bmw::Parcel&) {
+    g_resume.cancel(); g_live_user = 0;
     if (g_aa_busy && g_aa_busy() && g_aa_input) { g_aa_input(CICAA_IN_BYEBYE, 0, 0); alog("Disconnect pressed"); }
     return true;
 }
@@ -1554,9 +1594,10 @@ extern "C" void* aap_create(bmw::IDispatcher& dispatcher, const char* name,
     add(app, ACTION_AUDIO, &onSwitchAudio);
     add(app, ACTION_LOGS, &onLogs);
     add(app, ACTION_AUTO, &onAuto);
-    KeyHandler keys = {app, &onKeys}, focus = {app, &onFocus}, page = {app, &onPageFocus};
+    KeyHandler keys = {app, &onKeys}, focus = {app, &onFocus}, vis = {app, &onVisible}, page = {app, &onPageFocus};
     app->addHandlerWithMap(AA_KEYS, keys);
     app->addHandlerWithMap(AA_SCREEN, 1, focus);
+    app->addHandlerWithMap(AA_SCREEN, 11, vis);
     app->addHandlerWithMap(PAGE_MAIN, 1, page);         /* page opened -> fresh status line */
     app->addHandlerWithMap(PAGE_MAIN_FIRST, 1, page);
     location_init(app);
