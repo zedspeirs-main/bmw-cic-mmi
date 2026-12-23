@@ -22,6 +22,21 @@ extern const uint8_t BT_UUID_IAP2_IPHONE[16];
  * response PDU into out. Returns response length (> 0) or 0 on malformed PDU. */
 size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, size_t out_cap);
 
+/* Opt-in, single generic RFCOMM service, separate from iAP2 and Device ID.
+ * UUID is in SDP (network) byte order; channel is 1..30.
+ * This only constructs SDP/EIR data, not pairing or authorization. */
+struct bt_sdp_service {
+    uint8_t uuid[16];
+    uint8_t channel;
+};
+int bt_sdp_service_valid(const struct bt_sdp_service *service);
+size_t bt_sdp_server_handle_service(const struct bt_sdp_service *service,
+                                    const uint8_t *req, size_t req_len,
+                                    uint8_t *out, size_t out_cap);
+/* Complete 128-bit UUID EIR element (length, type, UUID in LE wire order). */
+size_t bt_sdp_service_eir(const struct bt_sdp_service *service,
+                          uint8_t *out, size_t out_cap);
+
 /* Builds an SDP ServiceSearchAttributeRequest (0x06) querying the remote phone
  * for BT_UUID_IAP2_IPHONE's ProtocolDescriptorList (0x0004). Returns PDU length. */
 size_t bt_sdp_client_build_iap2_req(uint16_t tid, uint8_t *out, size_t out_cap);

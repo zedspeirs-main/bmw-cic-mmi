@@ -312,7 +312,7 @@ int ap_wpa2_handle_eapol(struct ap_wpa2 *w, const uint8_t *eapol, size_t len, ui
         *authorized = 0;
     if (!w || !eapol || len < 99u)
         return 0;
-    if (eapol[1] != EAPOL_TYPE_KEY || eapol[4] != KEY_DESC_RSN)
+    if ((eapol[0] != 1 && eapol[0] != EAPOL_VER) || eapol[1] != EAPOL_TYPE_KEY || eapol[4] != KEY_DESC_RSN)
         return 0;
     uint16_t body_len = get_be16(eapol + 2);
     if ((size_t)body_len + 4u > len || body_len < 95u)
@@ -322,9 +322,16 @@ int ap_wpa2_handle_eapol(struct ap_wpa2 *w, const uint8_t *eapol, size_t len, ui
     uint16_t ki = get_be16(k + 1);
     uint64_t replay = get_be64(k + 5);
     uint16_t kd_len = get_be16(k + 93);
-    if (95u + kd_len > body_len)
+    if (95u + kd_len != body_len)
         return 0;
-    if ((ki & KI_MIC) == 0 || (ki & KI_ACK) != 0)
+    /* RSN pairwise descriptor version 2. A valid MIC alone is not enough:
+     * reject group-key, request/error, install/ACK and encrypted-key-data
+     * variants that are not station M2 or M4 messages. */
+    if (w->state == WPA2_WAIT_M2 &&
+        ki != (KI_VER_AES | KI_PAIRWISE | KI_MIC))
+        return 0;
+    if (w->state == WPA2_WAIT_M4 &&
+        (ki != (KI_VER_AES | KI_PAIRWISE | KI_MIC | KI_SECURE) || kd_len != 0))
         return 0;
     if (replay != w->replay_cnt) {
         LOGW(TAG, "EAPOL replay mismatch (got %llu want %llu)", (unsigned long long)replay,

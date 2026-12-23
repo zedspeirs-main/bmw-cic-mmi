@@ -247,7 +247,8 @@ struct cp_net_eth *cp_net_eth_start(const struct cp_net_eth_cfg *cfg)
     }
     netif_create_ip6_linklocal_address(&e->netif, 1);
     netif_ip6_addr_set_state(&e->netif, 0, IP6_ADDR_PREFERRED);
-    netif_set_default(&e->netif);
+    if (!cfg->no_default_route)
+        netif_set_default(&e->netif);
     netif_set_up(&e->netif);
     netif_set_link_up(&e->netif);
     ll = netif_ip6_addr(&e->netif, 0);

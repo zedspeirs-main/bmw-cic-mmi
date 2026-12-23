@@ -627,7 +627,13 @@ static void handle_assoc_req(struct ap_mlme *ap, const uint8_t *mpdu, size_t len
         (void)tx_mgmt(ap, no, 30);
         return;
     }
-    if (ap->sta_assoc && memcmp(ap->sta_mac, sta, 6) != 0)
+    uint8_t anonce[32], m1[128];
+    if (ap->ops.rand_bytes_checked &&
+        ap->ops.rand_bytes_checked(ap->ops.user, anonce, sizeof(anonce)) != 0) {
+        LOGW(TAG, "association refused: secure random unavailable");
+        return;
+    }
+    if (ap->sta_assoc && (ap->ops.rand_bytes_checked || memcmp(ap->sta_mac, sta, 6) != 0))
         clear_sta(ap, AP_STA_GONE_REPLACED);
     reset_link(ap); /* the same phone again: no held frames or BA sessions of the last association carry over */
 
@@ -661,8 +667,9 @@ static void handle_assoc_req(struct ap_mlme *ap, const uint8_t *mpdu, size_t len
         (void)ap->ops.sta_media_status(ap->ops.user, STA_MAC_ID, 1);
 
     /* Start WPA2 4-way handshake (send M1). */
-    uint8_t anonce[32], m1[128];
-    if (ap->ops.rand_bytes) {
+    if (ap->ops.rand_bytes_checked) {
+        /* Generated before sending an association response. */
+    } else if (ap->ops.rand_bytes) {
         ap->ops.rand_bytes(ap->ops.user, anonce, sizeof(anonce));
     } else {
         for (int i = 0; i < 32; i++)
@@ -918,7 +925,7 @@ static void handle_action(struct ap_mlme *ap, const uint8_t *mpdu, size_t len, u
     }
 }
 
-void ap_mlme_init(struct ap_mlme *ap, const struct ap_mlme_cfg *cfg, const struct ap_mlme_ops *ops)
+int ap_mlme_init_checked(struct ap_mlme *ap, const struct ap_mlme_cfg *cfg, const struct ap_mlme_ops *ops)
 {
     memset(ap, 0, sizeof(*ap));
     ap->cfg = *cfg;
@@ -932,9 +939,15 @@ void ap_mlme_init(struct ap_mlme *ap, const struct ap_mlme_cfg *cfg, const struc
         LOGE(TAG, "no memory for the power save queue: frames for a dozing phone go out at once");
     ap_wpa2_init(&ap->wpa2, cfg->bssid, cfg->pmk, cfg->gtk);
     /* Install GTK into hardware CAM slot 1 immediately. */
-    if (ap->ops.cam_set_key)
-        (void)ap->ops.cam_set_key(ap->ops.user, CAM_IDX_GTK, ap->wpa2.gtk_key_idx, 1, BCAST_MAC,
-                                  cfg->gtk);
+    if (!ap->ops.cam_set_key)
+        return -1;
+    return ap->ops.cam_set_key(ap->ops.user, CAM_IDX_GTK, ap->wpa2.gtk_key_idx, 1, BCAST_MAC,
+                              cfg->gtk);
+}
+
+void ap_mlme_init(struct ap_mlme *ap, const struct ap_mlme_cfg *cfg, const struct ap_mlme_ops *ops)
+{
+    (void)ap_mlme_init_checked(ap, cfg, ops);
 }
 
 void ap_mlme_free(struct ap_mlme *ap)
@@ -956,6 +969,10 @@ static void rx_amsdu(struct ap_mlme *ap, const uint8_t *p, size_t len)
         size_t n = (size_t)p[12] << 8 | p[13], step;
         uint8_t eth[1600];
         if (n < 8u || 14u + n > len || memcmp(p + 14, LLC_SNAP, 6) != 0 || 14u + n - 8u > sizeof(eth)) {
+            ap->rx_unknown++;
+            return;
+        }
+        if (ap->ops.rand_bytes_checked && memcmp(p + 6, ap->sta_mac, 6) != 0) {
             ap->rx_unknown++;
             return;
         }
@@ -1017,9 +1034,14 @@ static void rx_data(struct ap_mlme *ap, const uint8_t *mpdu, size_t len, const s
             ap->last_eapol_tx_ms = now_ms;
         } else if (auth_now) {
             /* Install PTK TK (ptk[32..47]) into hardware CAM slot 4! */
-            if (ap->ops.cam_set_key)
-                (void)ap->ops.cam_set_key(ap->ops.user, CAM_IDX_PTK, 0, 0, ap->sta_mac,
-                                          ap->wpa2.ptk + 32);
+            int key_rc = ap->ops.cam_set_key
+                ? ap->ops.cam_set_key(ap->ops.user, CAM_IDX_PTK, 0, 0, ap->sta_mac, ap->wpa2.ptk + 32)
+                : -1;
+            if (ap->ops.rand_bytes_checked && key_rc != 0) {
+                LOGW(TAG, "station authorization refused: PTK install failed");
+                clear_sta(ap, AP_STA_GONE_STOP);
+                return;
+            }
             ap->sta_authorized = 1;
             if (ap->ops.on_sta_authorized)
                 ap->ops.on_sta_authorized(ap->ops.user, ap->sta_mac);

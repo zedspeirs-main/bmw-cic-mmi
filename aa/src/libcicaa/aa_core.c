@@ -747,6 +747,9 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
         }
     }
 out:
+#ifdef CICAA_EXPERIMENTAL_RADIO
+    pthread_mutex_lock(&g_inmu);g_inr=g_inw;pthread_mutex_unlock(&g_inmu);
+#endif
     mic_session_end();
     audio_close();
     av_close();

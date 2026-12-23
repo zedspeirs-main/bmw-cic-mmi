@@ -1,0 +1,11 @@
+#ifndef CIC_RADIO_POLL_H
+#define CIC_RADIO_POLL_H
+struct pollfd {int fd;short events,revents;};
+#define POLLIN 0x0005
+#define POLLOUT 0x0002
+#define POLLERR 0x0020
+#define POLLHUP 0x0040
+#define POLLNVAL 0x1000
+int poll(struct pollfd *,unsigned,int);
+typedef char pollfd_size_check[sizeof(struct pollfd)==8?1:-1];
+#endif

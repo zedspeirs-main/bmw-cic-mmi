@@ -63,7 +63,7 @@ static int is_rtl_cdrom(uint16_t vid, uint16_t pid)
 static int64_t now_ms(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0x7fffffffffffffffLL;
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
@@ -90,9 +90,18 @@ static void (*g_arrived)(void *user);
 static void *g_arrived_user;
 static int g_watching;
 
-static volatile int g_open_gone;
+static int g_open_gone;
 static usbd_device_instance_t g_open_dev;
 static int g_has_open;
+
+static int device_gone(void)
+{
+    int gone;
+    pthread_mutex_lock(&g_mx);
+    gone = g_open_gone;
+    pthread_mutex_unlock(&g_mx);
+    return gone;
+}
 
 static int same_dev(const usbd_device_instance_t *a, const usbd_device_instance_t *b)
 {
@@ -108,8 +117,15 @@ static void on_insert(struct usbd_connection *c, usbd_device_instance_t *in)
         return;
     pthread_mutex_lock(&g_mx);
     for (i = 0; i < g_ninst; i++)
-        if (same_dev(&g_inst[i], in))
+        if (same_dev(&g_inst[i], in)) {
             fresh = 0;
+            if (g_inst[i].config == in->config && g_inst[i].iface == in->iface &&
+                g_inst[i].alternate == in->alternate) {
+                g_inst[i] = *in;
+                pthread_mutex_unlock(&g_mx);
+                return;
+            }
+        }
     if (g_ninst < MAX_INST)
         g_inst[g_ninst++] = *in;
     pthread_mutex_unlock(&g_mx);
@@ -131,11 +147,11 @@ static void on_remove(struct usbd_connection *c, usbd_device_instance_t *in)
     (void)c;
     pthread_mutex_lock(&g_mx);
     for (i = 0; i < g_ninst; i++)
-        if (g_inst[i].path == in->path && g_inst[i].devno == in->devno) {
+        if (same_dev(&g_inst[i], in)) {
             g_inst[i] = g_inst[--g_ninst];
             i--;
         }
-    if (g_has_open && g_open_dev.path == in->path && g_open_dev.devno == in->devno)
+    if (g_has_open && same_dev(&g_open_dev, in))
         g_open_gone = 1;
     pthread_mutex_unlock(&g_mx);
 }
@@ -195,6 +211,7 @@ struct rtl_pipe {
     pthread_cond_t c;
     int done;
     int pending;
+    size_t submitted;
 };
 
 static void pipe_cb(struct usbd_urb *urb, struct usbd_pipe *pipe, void *handle)
@@ -212,7 +229,11 @@ static int pipe_wait(struct rtl_pipe *p, int ms)
 {
     struct timespec ts;
     int done;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+#ifdef CIC_SDK_FREE_USB
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+#else
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+#endif
     ts.tv_sec += ms / 1000;
     ts.tv_nsec += (long)(ms % 1000) * 1000000L;
     if (ts.tv_nsec >= 1000000000L) {
@@ -231,10 +252,16 @@ static struct rtl_pipe *pipe_open(struct usbd_device *dev, usbd_descriptors_t *e
                                   size_t buf_sz)
 {
     struct rtl_pipe *p = calloc(1, sizeof(*p));
+#ifndef CIC_SDK_FREE_USB
     pthread_condattr_t ca;
+#endif
     if (!p)
         return NULL;
-    p->mps = epd->endpoint.wMaxPacketSize ? epd->endpoint.wMaxPacketSize : 512;
+    p->mps = epd->endpoint.wMaxPacketSize & 0x7ffu;
+    if (!p->mps || (!is_intr && (p->mps & (p->mps - 1u)))) {
+        free(p);
+        return NULL;
+    }
     p->is_intr = is_intr;
     if (usbd_open_pipe(dev, epd, &p->pipe) != EOK || !(p->urb = usbd_alloc_urb(NULL)) ||
         !(p->buf = usbd_alloc(buf_sz))) {
@@ -250,25 +277,35 @@ static struct rtl_pipe *pipe_open(struct usbd_device *dev, usbd_descriptors_t *e
     p->size = buf_sz;
     p->ep_addr = epd->endpoint.bEndpointAddress;
     pthread_mutex_init(&p->xfer, NULL);
+#ifdef CIC_SDK_FREE_USB
+    pthread_cond_init(&p->c, NULL);
+#else
     pthread_condattr_init(&ca);
     pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
     pthread_cond_init(&p->c, &ca);
     pthread_condattr_destroy(&ca);
+#endif
     pthread_mutex_init(&p->m, NULL);
     return p;
 }
 
-static void pipe_close(struct rtl_pipe *p)
+static int pipe_drain(struct rtl_pipe *p)
 {
-    if (!p)
-        return;
+    if (!p) return 0;
     if (p->pending) {
         usbd_abort_pipe(p->pipe);
         if (!pipe_wait(p, ABORT_WAIT_MS)) {
             LOGW(TAG, "pipe abort timed out: leaving allocated");
-            return;
+            return -1;
         }
+        p->pending = 0;
     }
+    return 0;
+}
+
+static void pipe_close(struct rtl_pipe *p)
+{
+    if (!p || pipe_drain(p)) return;
     usbd_close_pipe(p->pipe);
     usbd_free_urb(p->urb);
     usbd_free(p->buf);
@@ -287,17 +324,18 @@ static int pipe_out_locked(struct rtl_pipe *p, const uint8_t *data, size_t len, 
             return -1;
         p->pending = 0;
     }
-    if (len > p->size || g_open_gone)
+    if (len > p->size || device_gone())
         return -1;
     memcpy(p->buf, data, len);
     for (int pass = 0; pass < 2; pass++) {
         size_t n = pass ? 0 : len;
-        if (pass && (!zlp || len == 0 || (len % p->mps) != 0))
+        if (pass && (!zlp || len == 0 || (len & (p->mps - 1u)) != 0))
             break;
         pthread_mutex_lock(&p->m);
         p->done = 0;
         pthread_mutex_unlock(&p->m);
-        usbd_setup_bulk(p->urb, URB_DIR_OUT, p->buf, (_uint32)n);
+        if (usbd_setup_bulk(p->urb, URB_DIR_OUT, p->buf, (_uint32)n) != EOK)
+            return -1;
         if (usbd_io(p->urb, p->pipe, pipe_cb, p, USBD_TIME_INFINITY) != EOK)
             return -1;
         p->pending = 1;
@@ -316,8 +354,7 @@ static int pipe_out_locked(struct rtl_pipe *p, const uint8_t *data, size_t len, 
         }
         p->pending = 0;
         _uint32 st = 0, got = 0;
-        usbd_urb_status(p->urb, &st, &got);
-        if ((st & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP || got != n)
+        if (usbd_urb_status(p->urb, &st, &got) != EOK || (st & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP || got != n)
             return -1;
     }
     return 0;
@@ -335,17 +372,18 @@ static int pipe_out(struct rtl_pipe *p, const uint8_t *data, size_t len, int zlp
 
 static int pipe_in(struct rtl_pipe *p, uint8_t *out, size_t cap, int timeout_ms)
 {
-    if (!p || g_open_gone)
+    if (!p || device_gone())
         return -1;
     size_t req = cap < p->size ? cap : p->size;
     if (!p->pending) {
         pthread_mutex_lock(&p->m);
         p->done = 0;
         pthread_mutex_unlock(&p->m);
-        if (p->is_intr)
-            usbd_setup_interrupt(p->urb, URB_DIR_IN | URB_SHORT_XFER_OK, p->buf, (_uint32)req);
-        else
+        int rc = p->is_intr ?
+            usbd_setup_interrupt(p->urb, URB_DIR_IN | URB_SHORT_XFER_OK, p->buf, (_uint32)req) :
             usbd_setup_bulk(p->urb, URB_DIR_IN | URB_SHORT_XFER_OK, p->buf, (_uint32)req);
+        if (rc != EOK) return -1;
+        p->submitted = req;
         if (usbd_io(p->urb, p->pipe, pipe_cb, p, USBD_TIME_INFINITY) != EOK)
             return -1;
         p->pending = 1;
@@ -354,11 +392,10 @@ static int pipe_in(struct rtl_pipe *p, uint8_t *out, size_t cap, int timeout_ms)
         return 0;
     p->pending = 0;
     _uint32 st = 0, got = 0;
-    usbd_urb_status(p->urb, &st, &got);
-    if ((st & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP)
+    if (usbd_urb_status(p->urb, &st, &got) != EOK ||
+        (st & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP ||
+        got > p->submitted || got > p->size || got > cap)
         return -1;
-    if (got > cap)
-        got = cap;
     if (got)
         memcpy(out, p->buf, got);
     return (int)got;
@@ -371,7 +408,7 @@ static int ctl_xfer(struct usbd_pipe *ctl, pthread_mutex_t *lk, uint8_t rtype, u
     uint8_t *buf = NULL;
     _uint32 st = 0, got = 0;
     int in = (rtype & 0x80u) != 0, rc;
-    if (g_open_gone)
+    if (device_gone())
         return -1;
     pthread_mutex_lock(lk);
     urb = usbd_alloc_urb(NULL);
@@ -387,13 +424,13 @@ static int ctl_xfer(struct usbd_pipe *ctl, pthread_mutex_t *lk, uint8_t rtype, u
     }
     if (!in && len)
         memcpy(buf, data, len);
-    usbd_setup_vendor(urb, in ? URB_DIR_IN | URB_SHORT_XFER_OK : URB_DIR_OUT, req, rtype & 0x7fu,
+    rc = usbd_setup_vendor(urb, in ? URB_DIR_IN | URB_SHORT_XFER_OK : URB_DIR_OUT, req, rtype & 0x7fu,
                       val, idx, buf, len);
-    rc = usbd_io(urb, ctl, NULL, NULL, CTL_TIMEOUT_MS);
-    usbd_urb_status(urb, &st, &got);
-    if (rc == EOK && (st & USBD_URB_STATUS_MASK) == USBD_STATUS_CMP) {
+    if (rc == EOK) rc = usbd_io(urb, ctl, NULL, NULL, CTL_TIMEOUT_MS);
+    if (rc == EOK && usbd_urb_status(urb, &st, &got) == EOK &&
+        (st & USBD_URB_STATUS_MASK) == USBD_STATUS_CMP && got == len) {
         if (in && got)
-            memcpy(data, buf, got < len ? got : len);
+            memcpy(data, buf, got);
     } else {
         rc = -1;
     }
@@ -406,6 +443,7 @@ static int ctl_xfer(struct usbd_pipe *ctl, pthread_mutex_t *lk, uint8_t rtype, u
 
 /* ---- 0bda:1a2b CD-ROM BOT SCSI eject ---- */
 
+#ifndef CIC_SDK_FREE_USB
 static void eject_cdrom(const usbd_device_instance_t *inst)
 {
     struct usbd_device *dev = NULL;
@@ -445,10 +483,13 @@ static void eject_cdrom(const usbd_device_instance_t *inst)
         (void)pipe_out(out, cbw_eject, 31, 0);
         (void)pipe_in(in, csw, sizeof(csw), 1000);
     }
+    if (pipe_drain(in) || pipe_drain(out)) return;
     pipe_close(in);
     pipe_close(out);
     usbd_detach(dev);
 }
+
+#endif
 
 /* ---- Composite device handle ---- */
 
@@ -636,20 +677,33 @@ struct cp_rtl_qnx *cp_rtl_qnx_open(int64_t deadline_ms, int (*cancelled)(void),
             } else if (is_rtl8821cu(e->ident.vendor, e->ident.device)) {
                 if (e->ident.dclass == 0xffu && e->ident.subclass == 0xffu &&
                     e->ident.protocol == 0xffu) {
-                    wlan_in = *e;
-                    has_wlan = 1;
-                } else if (e->ident.dclass == 0xe0u && e->ident.subclass == 0x01u &&
-                           e->ident.protocol == 0x01u && (!has_bt || e->iface < bt_in.iface)) {
-                    /* Two interfaces have this class: 0 is HCI (events, ACL), 1 only SCO's isochronous endpoints. */
-                    bt_in = *e;
-                    has_bt = 1;
+                    if (e->alternate != 0) continue;
+                    if (!has_wlan) {
+                        wlan_in = *e;
+                        has_wlan = 1;
+                    }
                 }
+            }
+        }
+        if (has_wlan) for (int i = 0; i < g_ninst; i++) {
+            usbd_device_instance_t *e = &g_inst[i];
+            if (same_dev(&wlan_in, e) && e->config == wlan_in.config &&
+                e->ident.vendor == wlan_in.ident.vendor && e->ident.device == wlan_in.ident.device &&
+                e->ident.dclass == 0xe0u && e->ident.subclass == 1u &&
+                e->ident.protocol == 1u && e->iface == 0 && e->alternate == 0) {
+                bt_in = *e;
+                has_bt = 1;
+                break;
             }
         }
         pthread_mutex_unlock(&g_mx);
 
-        if (has_cdrom && !ejected) {
+        if (has_cdrom && !ejected && !has_wlan) {
+#ifndef CIC_SDK_FREE_USB
             eject_cdrom(&cdrom_in);
+#else
+            (void)cdrom_in;
+#endif
             ejected = 1;
             sleep_ms(500);
             continue;
@@ -663,7 +717,7 @@ struct cp_rtl_qnx *cp_rtl_qnx_open(int64_t deadline_ms, int (*cancelled)(void),
         sleep_ms(200);
     }
 
-    if (!has_wlan) {
+    if (!has_wlan || now_ms() >= deadline_ms || (cancelled && cancelled())) {
         conn_put();
         return NULL;
     }
@@ -675,9 +729,24 @@ struct cp_rtl_qnx *cp_rtl_qnx_open(int64_t deadline_ms, int (*cancelled)(void),
     }
     pthread_mutex_init(&r->wlan_ctl_lock, NULL);
     pthread_mutex_init(&r->bt_ctl_lock, NULL);
+    pthread_mutex_lock(&g_mx);
+    int available = 0;
+    for (int i = 0; i < g_ninst; i++)
+        if (same_dev(&g_inst[i], &wlan_in) && g_inst[i].iface == wlan_in.iface &&
+            g_inst[i].config == wlan_in.config && g_inst[i].alternate == wlan_in.alternate)
+            available = 1;
+    if (!available || g_has_open) {
+        pthread_mutex_unlock(&g_mx);
+        pthread_mutex_destroy(&r->wlan_ctl_lock);
+        pthread_mutex_destroy(&r->bt_ctl_lock);
+        free(r);
+        conn_put();
+        return NULL;
+    }
     g_open_gone = 0;
     g_open_dev = wlan_in;
     g_has_open = 1;
+    pthread_mutex_unlock(&g_mx);
 
     /* Attach WLAN interface */
     pthread_mutex_lock(&g_conn_lock);
@@ -743,7 +812,7 @@ struct cp_rtl_qnx *cp_rtl_qnx_open(int64_t deadline_ms, int (*cancelled)(void),
                         r->bt_acl_out = pipe_open(r->bt_dev, ed, 0, 1040);
                 }
             }
-            if (r->bt_evt && r->bt_acl_in && r->bt_acl_out) {
+            if (r->bt_ctl && r->bt_evt && r->bt_acl_in && r->bt_acl_out) {
                 r->bt.send_cmd = qnx_bt_cmd;
                 r->bt.recv_evt = qnx_bt_evt;
                 r->bt.send_acl = qnx_bt_acl_out;
@@ -760,6 +829,7 @@ struct cp_rtl_qnx *cp_rtl_qnx_open(int64_t deadline_ms, int (*cancelled)(void),
     LOGI(TAG, "attached RTL8821CU %04x:%04x: WLAN if=%u (%d bulk-OUT), BT=%s",
          (unsigned)wlan_in.ident.vendor, (unsigned)wlan_in.ident.device, (unsigned)wlan_in.iface,
          r->wlan.num_out_eps, r->bt.send_cmd ? "ready" : "absent");
+    if (device_gone() || (cancelled && cancelled()) || now_ms() >= deadline_ms) goto fail;
     if (wlan_out)
         *wlan_out = &r->wlan;
     if (bt_out)
@@ -775,7 +845,20 @@ void cp_rtl_qnx_close(struct cp_rtl_qnx *r)
 {
     if (!r)
         return;
-    g_has_open = 0;
+    /* Caller must stop producer/consumer threads first. If io-usb does not
+     * acknowledge abort, quarantine the complete instance until process exit.
+     * Do not detach or free memory still owned by an asynchronous callback. */
+    pthread_mutex_lock(&g_mx);
+    g_open_gone = 1;
+    pthread_mutex_unlock(&g_mx);
+    int stuck = pipe_drain(r->bt_evt) | pipe_drain(r->bt_acl_in) |
+                pipe_drain(r->bt_acl_out) | pipe_drain(r->wlan_in);
+    for (int i = 0; i < RTL_USB_MAX_OUT_EPS; i++)
+        stuck |= pipe_drain(r->wlan_out[i]);
+    if (stuck) {
+        LOGE(TAG, "USB teardown incomplete; process restart required");
+        return;
+    }
     pipe_close(r->bt_evt);
     pipe_close(r->bt_acl_in);
     pipe_close(r->bt_acl_out);
@@ -795,6 +878,9 @@ void cp_rtl_qnx_close(struct cp_rtl_qnx *r)
     pthread_mutex_destroy(&r->bt_ctl_lock);
     pthread_mutex_destroy(&r->wlan_ctl_lock);
     free(r);
+    pthread_mutex_lock(&g_mx);
+    g_has_open = 0;
+    pthread_mutex_unlock(&g_mx);
     conn_put();
 }
 

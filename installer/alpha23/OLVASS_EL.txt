@@ -1,0 +1,36 @@
+BMW CIC MMI 0.2.3-alpha - AUTOMATIKUS USB TELEPITES
+CIC HIGH C1A / QNX 6.3.2 SHLE, meglevo AAP runtime.
+Az HMI es a radio/backend binarisok azonosak a 0.2.2-vel.
+A telepito javult: a 0.2.1-rol es a 0.2.2-rol friss pendrive-rol is
+frissit, korabbi BACKUP konyvtar nelkul. A pontosan ismert regi HMI-t
+menti, illetve a hibas 0.2.1 / 0.2.2 eseteben, ha nincs ervenyes mentese,
+a csomag ellenorzott, korabban mukodo 0.1.0 HMI-jet menti helyreallitasra.
+Ismeretlen/modositott runtime vagy plugin eseten a telepites leall.
+1. ZIP a FAT32 pendrive gyokerere, felulirva a gyokerfajlokat.
+   MMIMODE.TXT=INSTALL alapertelmezett. Korabbi mentest ne torolj.
+2. Ha a 0.2.1 nativ motor mar telepitve van, NE generalj uj magot.
+   Csak korabban nem provisioned CIC-nel:
+   Linux: python3 ELSO_MAG.py CICMMI23/SEED.BIN
+   Windows: powershell -NoProfile -ExecutionPolicy Bypass -File E:\PREPARE.ps1
+3. Allo auto, stabil tapellatas, telefon/radio adapter kihuzva.
+   USB biztonsagos levalasztasa a PC-rol, majd CIC kesztyutarto USB.
+   Ne huzd ki a telepites alatt. A CIC automatikusan ujraindul,
+   ha a telepites sikerult es a flash ujra csak olvashato.
+   A MMIMODE.TXT DONE lesz, igy a bent maradt USB nem telepit ujra.
+4. Ujraindulas utan ellenorizd a BMW CIC MMI menut. A CICBOOT.TXT-ben:
+   BACKUP=PASS, FLASH_READONLY=PASS, INSTALL_RESULT=PASS,
+   WRAPPER_EXIT=0, AUTO_REBOOT=REQUESTED.
+   A restart helper visszaterese nem igazolja a tenyleges ujraindulast.
+   Hiba eseten nincs automatikus reboot. Ne kapcsold le iras kozben.
+5. NATIVE_BACKEND=ENABLED eseten az uj motor elerheto.
+   Elso kapcsolat kezi; automatikus csatlakozas az Autocsatlakozas gombbal.
+   Kikapcsolt AA kapcsolat mellett kompatibilis 0bda:c820 RTL8821CU adapter.
+   A Naplozas helyen Telefon parositasa. Csak egyezo hatjegyu kodot fogadj el.
+6. ROLLBACK mod: korabbi ervenyes mentes, vagy uj USB-n a mukodo 0.1.0
+   helyreallitasi referencia. LEGACY: regi vezetekes backend.
+   NATIVE: nativ kapu ujraprobalasa. Sikeres allapotvaltas utan reboot.
+   CHECK/LOGS: csak ellenorzes/naplo, nincs reboot.
+   A LOGS a HMI_CREATE_ENTER, HMI_APP_ALLOCATED, HMI_HANDLERS_READY,
+   HMI_INIT_DONE, HMI_PAGE_FOCUS merfoldkoveket is kiolvassa.
+A 0.2.3 telepito host tesztelt, a menu es a vezetek nelkuli kapcsolat
+valodi CIC-en meg nem igazolt. Mikrofon/beszedhang nem tamogatott.

@@ -1,0 +1,34 @@
+BMW CIC MMI 0.2.2-alpha - HMI MENUVISSZAALLITASI JAVITAS
+A 0.2.1 CIC-es naploja igazolta a nativ backend, socket ABI es USB import
+betoltodeset, de a menu eltunt. Az ok meg nem bizonyitott.
+A 0.2.2 az auto-ban mar mukodo 0.1.0 XML-t byte-pontosan hasznalja.
+A nativ radio/backend binarisok azonosak a 0.2.1 verzioeival.
+Az uj felulet nem regisztral uj HMI action/model azonositoikat.
+A 0.2.1-ben mar telepitett egyedi mag megmarad: NE generalj ujat!
+Telepites elott javasolt a 0.2.1 ROLLBACK modjaval visszaallitani a menut.
+A javito kozvetlenul a hibas 0.2.1-re is telepitheto, ha az eredeti
+CICMMI21/BACKUP tartalma a pendrive-on maradt es egyezik a mukodo 0.1.0-val.
+A 0.2.2 rollback ebben az esetben is a 0.1.0-t allitja vissza.
+A korabbi BACKUP mappakat ne torold. Allo auto, stabil tapellatas.
+1. ZIP a FAT32 pendrive gyokerere, MMIMODE.TXT=INSTALL.
+2. Ha a 0.2.1 nativ motor betoltese sikeres volt, NEM kell SEED.BIN.
+   Csak korabban nem provisioned CIC-nel: python3 ELSO_MAG.py CICMMI22/SEED.BIN.
+3. USB, varj a telepites befejezeseig, olvasd el a CICBOOT.TXT-t.
+   INSTALL_RESULT=PASS, FLASH_READONLY=PASS, WRAPPER_EXIT=0.
+   NATIVE_BACKEND=ENABLED eseten az uj motor elerheto.
+4. CIC ujrainditas. A BMW CIC MMI menunek meg kell jelennie, de ez meg
+   nincs jarmuvon igazolva. Elso kapcsolat kezi; az automatikus csatlakozas
+   csak az Autocsatlakozas gomb kifejezett megnyomasaval engedelyezett.
+5. Kikapcsolt Android Auto kapcsolat mellett dugd be a kompatibilis
+   0bda:c820 RTL8821CU adaptert. A Naplozas gomb helyen jelenik meg
+   a Telefon parositasa, amig nincs parositott telefon. A CIC eredeti
+   statuszsora kiirja a hatjegyu kodot; csak egyezes eseten hagyd jova.
+   Megszakitas a Levalasztas gombbal. Sikeres parositas utan a Naplozas
+   visszater. A modvalasztas automatikus; kulon valaszto gomb nincs.
+6. Ha a menu nem jelenik meg, MMIMODE.TXT=LOGS, ujra pendrive.
+   A CICBOOT.TXT tartalmazhatja a HMI_CREATE_ENTER, HMI_APP_ALLOCATED,
+   HMI_HANDLERS_READY, HMI_INIT_DONE, HMI_PAGE_FOCUS merfoldkoveket.
+   Nincs PIN vagy Bluetooth-kulcs a naploban.
+   ROLLBACK: korabbi mukodo HMI. LEGACY: regi vezetekes backend.
+A mikrofon es beszedhang tovabbra sem tamogatott. A jarmuves radio
+kapcsolat es PDC utani visszateres meg nincs igazolva.

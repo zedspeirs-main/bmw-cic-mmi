@@ -28,7 +28,11 @@
 #define LWIP_TIMERS                     1
 
 /* ---- memory ---- */
+#if defined(__LP64__)
+#define MEM_ALIGNMENT                   8   /* host pointer alignment; SH4 stays 4 */
+#else
 #define MEM_ALIGNMENT                   4
+#endif
 #define MEM_SIZE                        (256 * 1024)  /* PBUF_RAM: TX segments, ND/ICMP replies */
 #define MEMP_NUM_PBUF                   64
 #define MEMP_NUM_UDP_PCB                20

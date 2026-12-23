@@ -26,12 +26,15 @@
 #define HCI_OP_CREATE_CONN 0x0405u
 #define HCI_OP_DISCONNECT 0x0406u
 #define HCI_OP_ACCEPT_CONN 0x0409u
+#define HCI_OP_REJECT_CONN 0x040au
 #define HCI_OP_LINK_KEY_REPLY 0x040bu
 #define HCI_OP_LINK_KEY_NEG_REPLY 0x040cu
 #define HCI_OP_AUTH_REQUESTED 0x0411u
 #define HCI_OP_SET_CONN_ENCRYPT 0x0413u
 #define HCI_OP_IO_CAP_REPLY 0x042bu
 #define HCI_OP_USER_CFM_REPLY 0x042cu
+#define HCI_OP_USER_CFM_NEG_REPLY 0x042du
+#define HCI_OP_IO_CAP_NEG_REPLY 0x0434u
 #define HCI_OP_PIN_CODE_NEG_REPLY 0x040eu
 #define HCI_OP_WRITE_DEF_LINK_POLICY 0x080fu
 #define HCI_OP_SET_EVENT_MASK 0x0c01u
@@ -85,6 +88,10 @@ struct bt_bond {
 struct bt_stack {
     struct bt_hci_usb *usb;
     struct bt_stack_cfg cfg;
+    int generic_service;
+    struct bt_sdp_service service;
+    uint8_t approved_peer[6];
+    int authenticated, encrypted, service_used;
     char local_name[64];
     char state_dir[256];
 
@@ -384,11 +391,18 @@ static int acl_tx_l2cap(void *user, const uint8_t *pdu, size_t len)
 
 /* ---- RFCOMM + L2CAP callbacks ---- */
 
+static int service_peer_ready(const struct bt_stack *bt)
+{
+    return !bt->generic_service ||
+           (bt->connected && bt->authenticated && bt->encrypted &&
+            memcmp(bt->peer_addr, bt->approved_peer, 6) == 0);
+}
+
 static int rfcomm_l2cap_tx(void *user, const uint8_t *frame, size_t len)
 {
     struct bt_stack *bt = user;
     pthread_mutex_lock(&bt->link_lock);
-    int rc = bt->l2cap && bt->rfcomm_cid ? bt_l2cap_send(bt->l2cap, bt->rfcomm_cid, frame, len) : -1;
+    int rc = service_peer_ready(bt) && bt->l2cap && bt->rfcomm_cid ? bt_l2cap_send(bt->l2cap, bt->rfcomm_cid, frame, len) : -1;
     pthread_mutex_unlock(&bt->link_lock);
     return rc;
 }
@@ -408,10 +422,25 @@ static void rfcomm_drop(struct bt_stack *bt)
     bt->rfcomm_handed_out = 0;
 }
 
+static void service_revoke(struct bt_stack *bt)
+{
+    int handed = bt->rfcomm_handed_out;
+    bt->authenticated = bt->encrypted = 0;
+    rfcomm_drop(bt);
+    bt->rfcomm_cid = 0;
+    if (handed && bt->cfg.on_rfcomm_closed)
+        bt->cfg.on_rfcomm_closed(bt->cfg.user, bt->peer_mac);
+    bt_stack_drop_link(bt);
+}
+
 static void on_rfcomm_ready(void *user, struct cp_stream *stream)
 {
     struct bt_stack *bt = user;
+    if (!service_peer_ready(bt))
+        return;
     bt->rfcomm_handed_out = 1;
+    if (bt->generic_service)
+        bt->service_used = 1;
     bt->iap2_open_at = 0;
     if (bt->cfg.on_rfcomm_ready)
         bt->cfg.on_rfcomm_ready(bt->cfg.user, stream, bt->peer_mac);
@@ -427,6 +456,11 @@ static void on_rfcomm_closed(void *user)
 static void on_l2cap_open(void *user, uint16_t lcid, uint16_t psm, int initiator)
 {
     struct bt_stack *bt = user;
+    if (bt->generic_service && (initiator || (psm == BT_L2CAP_PSM_RFCOMM &&
+        (!service_peer_ready(bt) || bt->service_used || bt->rfcomm_cid || bt->nretired >= RETIRED_MAX)))) {
+        bt_l2cap_disconnect(bt->l2cap, lcid);
+        return;
+    }
     if (psm == BT_L2CAP_PSM_SDP && initiator) {
         uint8_t req[64];
         bt->sdp_cid = lcid;
@@ -444,7 +478,9 @@ static void on_l2cap_open(void *user, uint16_t lcid, uint16_t psm, int initiator
         rfcomm_drop(bt);
         bt->iap2_open_at = 0;
         bt->rfcomm_cid = lcid;
-        bt->rfcomm = bt_rfcomm_create(initiator, &rops);
+        bt->rfcomm = bt->generic_service
+            ? bt_rfcomm_create_responder(bt->service.channel, &rops)
+            : bt_rfcomm_create(initiator, &rops);
         if (bt->rfcomm && initiator && bt->target_rfcomm_ch > 0) {
             LOGI(TAG, "opening RFCOMM to iPhone channel %d", bt->target_rfcomm_ch);
             (void)bt_rfcomm_connect(bt->rfcomm, (uint8_t)bt->target_rfcomm_ch);
@@ -456,7 +492,7 @@ static void on_l2cap_data(void *user, uint16_t lcid, uint16_t psm, const uint8_t
 {
     struct bt_stack *bt = user;
     if (psm == BT_L2CAP_PSM_SDP) {
-        if (lcid == bt->sdp_cid && len > 0 && data[0] == 0x07u) {
+        if (!bt->generic_service && lcid == bt->sdp_cid && len > 0 && data[0] == 0x07u) {
             int ch = bt_sdp_client_parse_rfcomm_ch(data, len);
             LOGI(TAG, "SDP client found iPhone iAP2 RFCOMM channel=%d", ch);
             bt_l2cap_disconnect(bt->l2cap, lcid);
@@ -467,7 +503,9 @@ static void on_l2cap_data(void *user, uint16_t lcid, uint16_t psm, const uint8_t
             }
         } else {
             uint8_t rsp[672];
-            size_t rlen = bt_sdp_server_handle(data, len, rsp, sizeof(rsp));
+            size_t rlen = bt->generic_service
+                ? bt_sdp_server_handle_service(&bt->service, data, len, rsp, sizeof(rsp))
+                : bt_sdp_server_handle(data, len, rsp, sizeof(rsp));
             char hex[3 * 40 + 1] = "";
             for (size_t i = 0; i < len && i < 40; i++)
                 snprintf(hex + 3 * i, 4, "%02x ", data[i]);
@@ -476,7 +514,8 @@ static void on_l2cap_data(void *user, uint16_t lcid, uint16_t psm, const uint8_t
             if (rlen > 0)
                 (void)bt_l2cap_send(bt->l2cap, lcid, rsp, rlen);
         }
-    } else if (psm == BT_L2CAP_PSM_RFCOMM && bt->rfcomm) {
+    } else if (psm == BT_L2CAP_PSM_RFCOMM && bt->rfcomm &&
+               service_peer_ready(bt) && (!bt->generic_service || lcid == bt->rfcomm_cid)) {
         bt_rfcomm_input(bt->rfcomm, data, len);
     }
 }
@@ -499,6 +538,7 @@ static void reset_link_state(struct bt_stack *bt)
     char peer[18];
     snprintf(peer, sizeof(peer), "%s", bt->peer_mac);
     bt->connected = 0;
+    bt->authenticated = bt->encrypted = 0;
     bt->paging = 0;
     bt->outgoing = 0;
     bt->acl_handle = 0;
@@ -553,6 +593,14 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         bd_from_le(p_le, p_msb);
         fmt_mac(p_msb, m);
         LOGI(TAG, "incoming BT connection from %s (link_type=%u)", m, (unsigned)p[9]);
+        if (bt->generic_service && (bt->connected || bt->service_used || p[9] != 1 ||
+                                   memcmp(p_msb, bt->approved_peer, 6) != 0)) {
+            uint8_t reject[7];
+            memcpy(reject, p_le, 6);
+            reject[6] = 0x0f; /* rejected due to unacceptable BD_ADDR */
+            (void)hci_send_cmd(bt, HCI_OP_REJECT_CONN, reject, sizeof(reject));
+            return;
+        }
         bt->outgoing = 0; /* also when our own call is on its way: this one comes first */
         uint8_t reply[7];
         memcpy(reply, p_le, 6);
@@ -575,6 +623,13 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
                 bt->page_at = mono_ms() + (++bt->page_fails <= PAGE_OFTEN ? PAGE_AGAIN_MS : PAGE_SELDOM_MS);
             return;
         }
+        if (bt->generic_service && (bt->connected || bt->service_used || p[9] != 1 ||
+                                   memcmp(p_msb, bt->approved_peer, 6) != 0)) {
+            uint8_t disc[3] = {(uint8_t)handle, (uint8_t)(handle >> 8), 0x13};
+            (void)hci_send_cmd(bt, HCI_OP_DISCONNECT, disc, sizeof(disc));
+            return;
+        }
+        bt->authenticated = bt->encrypted = 0;
         bt->page_at = 0;
         bt->page_fails = 0;
         LOGI(TAG, "BT ACL connected to %s handle=0x%04x (%s)", m, (unsigned)handle,
@@ -592,7 +647,7 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         if (bt->l2cap)
             bt_l2cap_destroy(bt->l2cap);
         bt->l2cap = bt_l2cap_create(&lops);
-        if (bt->outgoing) {
+        if (bt->outgoing || bt->generic_service) {
             uint8_t h[2] = {(uint8_t)(handle & 0xffu), (uint8_t)(handle >> 8)};
             (void)hci_send_cmd(bt, HCI_OP_AUTH_REQUESTED, h, 2);
         }
@@ -605,10 +660,19 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
     } else if (code == HCI_EVT_AUTH_COMPLETE && plen >= 3) {
         uint8_t status = p[0];
         uint16_t handle = le16(p + 1) & 0x0fffu;
+        if (bt->generic_service && (!bt->connected || handle != bt->acl_handle))
+            return;
         if (status == 0 && bt->connected && handle == bt->acl_handle) {
+            bt->authenticated = 1;
+            if (bt->generic_service)
+                bt->encrypted = 0; /* wait for fresh encryption confirmation */
             uint8_t enc[3] = {(uint8_t)(handle & 0xffu), (uint8_t)(handle >> 8), 0x01};
             (void)hci_send_cmd(bt, HCI_OP_SET_CONN_ENCRYPT, enc, sizeof(enc));
         } else {
+            if (bt->generic_service && bt->connected && handle == bt->acl_handle) {
+                service_revoke(bt);
+                return;
+            }
             LOGW(TAG, "BT authentication failed status=0x%02x", (unsigned)status);
             if (status == 0x05 || status == 0x06) { /* authentication failure, key missing */
                 pthread_mutex_lock(&bt->lock);
@@ -621,9 +685,13 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         uint16_t handle = le16(p + 1) & 0x0fffu;
         if (status == 0 && p[3] != 0 && bt->connected && handle == bt->acl_handle && bt->l2cap) {
             LOGI(TAG, "BT link encrypted (handle=0x%04x)", (unsigned)handle);
-            if (!bt->rfcomm) /* our own connection: now; the phone's: it may open iAP2 itself first */
+            bt->encrypted = 1;
+            if (!bt->generic_service && !bt->rfcomm) /* our own connection: now; the phone's: it may open iAP2 itself first */
                 bt->iap2_open_at = mono_ms() + (bt->outgoing ? 0 : IAP2_OPEN_AFTER_MS);
         } else {
+            if (bt->generic_service && bt->connected && handle == bt->acl_handle) {
+                service_revoke(bt);
+            }
             LOGW(TAG, "BT encryption change: status=0x%02x on=%u", (unsigned)status, (unsigned)p[3]);
         }
     } else if (code == HCI_EVT_PIN_CODE_REQ && plen >= 6) {
@@ -638,6 +706,13 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         else
             LOGW(TAG, "pairing failed (status=0x%02x)", (unsigned)p[0]);
     } else if (code == HCI_EVT_IO_CAP_REQ && plen >= 6) {
+        if (bt->generic_service) {
+            uint8_t neg[7];
+            memcpy(neg, p, 6);
+            neg[6] = 0x05; /* pairing not allowed in pre-bonded service mode */
+            (void)hci_send_cmd(bt, HCI_OP_IO_CAP_NEG_REPLY, neg, sizeof(neg));
+            return;
+        }
         LOGI(TAG, "pairing: IO capability asked -> no input, no output");
         uint8_t reply[9];
         memcpy(reply, p, 6);
@@ -646,13 +721,18 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         reply[8] = 0x04; /* General Bonding, No MITM */
         (void)hci_send_cmd(bt, HCI_OP_IO_CAP_REPLY, reply, sizeof(reply));
     } else if (code == HCI_EVT_USER_CFM_REQ && plen >= 6) {
+        if (bt->generic_service) {
+            (void)hci_send_cmd(bt, HCI_OP_USER_CFM_NEG_REPLY, p, 6);
+            return;
+        }
         LOGI(TAG, "pairing: confirmed");
         (void)hci_send_cmd(bt, HCI_OP_USER_CFM_REPLY, p, 6);
     } else if (code == HCI_EVT_LINK_KEY_REQ && plen >= 6) {
         uint8_t p_msb[6];
         bd_from_le(p, p_msb);
         pthread_mutex_lock(&bt->lock);
-        struct bt_bond *b = bond_find_locked(bt, p_msb);
+        struct bt_bond *b = (!bt->generic_service || memcmp(p_msb, bt->approved_peer, 6) == 0)
+            ? bond_find_locked(bt, p_msb) : NULL;
         if (b) {
             uint8_t reply[22];
             memcpy(reply, p, 6);
@@ -665,6 +745,8 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
             (void)hci_send_cmd(bt, HCI_OP_LINK_KEY_NEG_REPLY, p, 6);
         }
     } else if (code == HCI_EVT_LINK_KEY_NOTIFY && plen >= 23) {
+        if (bt->generic_service) /* never enroll a new key in this mode */
+            return;
         uint8_t p_msb[6];
         char m[18];
         bd_from_le(p, p_msb);
@@ -867,11 +949,16 @@ static int hci_init_controller(struct bt_stack *bt)
     eir[o++] = 2;
     eir[o++] = 0x0a; /* TX Power Level */
     eir[o++] = 0x04; /* 4 dBm, class 2's maximum */
-    eir[o++] = 33;
-    eir[o++] = 0x07; /* Complete List of 128-bit Service Class UUIDs */
-    for (int i = 0; i < 16; i++)
-        eir[o++] = BT_UUID_IAP2_ACCESSORY[15 - i];
-    memcpy(eir + o, CARPLAY_EIR_UUID_LE, 16);
+    if (bt->generic_service) {
+        if (!bt_sdp_service_eir(&bt->service, eir + o, sizeof(eir) - o))
+            return -1;
+    } else {
+        eir[o++] = 33;
+        eir[o++] = 0x07; /* Complete List of 128-bit Service Class UUIDs */
+        for (int i = 0; i < 16; i++)
+            eir[o++] = BT_UUID_IAP2_ACCESSORY[15 - i];
+        memcpy(eir + o, CARPLAY_EIR_UUID_LE, 16);
+    }
     (void)hci_cmd_sync(bt, HCI_OP_WRITE_EIR, eir, sizeof(eir), rp, sizeof(rp), 2000);
 
     /* Inquiry + Page scan enabled so iPhones can discover & pair. */
@@ -883,7 +970,8 @@ static int hci_init_controller(struct bt_stack *bt)
     return 0;
 }
 
-struct bt_stack *bt_stack_start(struct bt_hci_usb *usb, const struct bt_stack_cfg *cfg)
+static struct bt_stack *stack_start(struct bt_hci_usb *usb, const struct bt_stack_cfg *cfg,
+                                    const struct bt_sdp_service *service, const uint8_t *peer)
 {
     struct bt_stack *bt;
     pthread_condattr_t ca;
@@ -900,6 +988,11 @@ struct bt_stack *bt_stack_start(struct bt_hci_usb *usb, const struct bt_stack_cf
         return NULL;
     bt->usb = usb;
     bt->cfg = *cfg;
+    if (service) {
+        bt->generic_service = 1;
+        bt->service = *service;
+        memcpy(bt->approved_peer, peer, 6);
+    }
     bt->wait_cmd_op = -1;
     snprintf(bt->local_name, sizeof(bt->local_name), "%s",
              (cfg->local_name && cfg->local_name[0]) ? cfg->local_name : "BMW CIC");
@@ -919,6 +1012,8 @@ struct bt_stack *bt_stack_start(struct bt_hci_usb *usb, const struct bt_stack_cf
     pthread_condattr_destroy(&ca);
 
     bonds_load(bt);
+    if (bt->generic_service && !bond_find_locked(bt, bt->approved_peer))
+        goto fail; /* unknown peer: do not advertise or accept connections */
 
     if (pthread_create(&bt->evt_thread, NULL, evt_thread_main, bt) != 0)
         goto fail;
@@ -942,6 +1037,27 @@ fail:
     pthread_mutex_destroy(&bt->link_lock);
     free(bt);
     return NULL;
+}
+
+struct bt_stack *bt_stack_start(struct bt_hci_usb *usb, const struct bt_stack_cfg *cfg)
+{
+    return stack_start(usb, cfg, NULL, NULL);
+}
+
+struct bt_stack *bt_stack_start_service(struct bt_hci_usb *usb, const struct bt_stack_cfg *cfg,
+                                        const struct bt_sdp_service *service,
+                                        const uint8_t approved_peer[6])
+{
+    unsigned i, nonzero = 0;
+    if (!bt_sdp_service_valid(service) || !approved_peer || !cfg ||
+        !cfg->state_dir || !cfg->state_dir[0] || !cfg->on_rfcomm_ready)
+        return NULL;
+    for (i = 0; i < 6; ++i)
+        nonzero |= approved_peer[i];
+    /* BD_ADDR is not an Ethernet MAC; only reject all-zero placeholder. */
+    if (!nonzero)
+        return NULL;
+    return stack_start(usb, cfg, service, approved_peer);
 }
 
 void bt_stack_stop(struct bt_stack *bt)
@@ -994,7 +1110,7 @@ int bt_stack_page_bonded(struct bt_stack *bt, int force)
 {
     uint8_t target[6];
     int found = 0;
-    if (!bt || bt->connected || bt->paging)
+    if (!bt || bt->generic_service || bt->connected || bt->paging)
         return -1;
     pthread_mutex_lock(&bt->lock);
     bt->page_force = force;

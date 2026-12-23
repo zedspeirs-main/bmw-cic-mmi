@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef CP_DHCPD_PACKET_ONLY
 #include "lwip/ip_addr.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
@@ -13,6 +14,7 @@
 #include "lwip/udp.h"
 
 #include "cp_log.h"
+#endif
 
 #define TAG "dhcpd"
 
@@ -51,6 +53,22 @@ void cp_dhcpd_state_init(struct cp_dhcpd_state *st, const struct cp_dhcpd_cfg *c
         st->cfg.lease_sec = 86400u;
 }
 
+void cp_dhcpd_state_set_peer(struct cp_dhcpd_state *st, const uint8_t peer[6])
+{
+    unsigned i, nonzero = 0;
+    uint8_t mac[6] = {0};
+    if (!st) return;
+    if (peer) {
+        memcpy(mac, peer, 6);
+        for (i = 0; i < 6; ++i) nonzero |= mac[i];
+    }
+    st->has_peer = nonzero && !(mac[0] & 1);
+    memset(st->peer_mac, 0, 6);
+    if (st->has_peer) memcpy(st->peer_mac, mac, 6);
+    st->has_lease = 0;
+    memset(st->leased_mac, 0, 6);
+}
+
 static uint8_t *put_opt(uint8_t *p, uint8_t *end, uint8_t code, uint8_t len, const void *val)
 {
     if ((size_t)(end - p) < (size_t)len + 2u)
@@ -84,17 +102,26 @@ size_t cp_dhcpd_process(struct cp_dhcpd_state *st, const uint8_t *req, size_t re
     if (memcmp(req + 236, DHCP_MAGIC, 4) != 0)
         return 0;
 
+    if (st->cfg.require_peer &&
+        (!st->has_peer || memcmp(req + 28, st->peer_mac, 6) != 0 ||
+         (req[24] | req[25] | req[26] | req[27]) != 0))
+        return 0; /* no unauthenticated station, spoofed chaddr or relay */
+    int ended = 0;
     for (i = 240; i < req_len;) {
         uint8_t code = req[i++];
         if (code == DHCP_OPT_PAD)
             continue;
-        if (code == DHCP_OPT_END)
-            break;
+        if (code == DHCP_OPT_END) { ended = 1; break; }
         if (i >= req_len)
             break;
         uint8_t olen = req[i++];
         if (i + olen > req_len)
             break;
+        if (st->cfg.require_peer &&
+            ((code == DHCP_OPT_MSG_TYPE && (olen != 1 || msg_type)) ||
+             (code == DHCP_OPT_REQUESTED_IP && (olen != 4 || has_req_ip)) ||
+             (code == DHCP_OPT_SERVER_ID && (olen != 4 || has_srv_id))))
+            return 0;
         if (code == DHCP_OPT_MSG_TYPE && olen == 1) {
             msg_type = req[i];
         } else if (code == DHCP_OPT_REQUESTED_IP && olen == 4) {
@@ -107,6 +134,8 @@ size_t cp_dhcpd_process(struct cp_dhcpd_state *st, const uint8_t *req, size_t re
         i += olen;
     }
 
+    if (st->cfg.require_peer && !ended)
+        return 0;
     if (has_srv_id && memcmp(srv_id, st->cfg.server_ip, 4) != 0)
         return 0;
 
@@ -183,6 +212,7 @@ size_t cp_dhcpd_process(struct cp_dhcpd_state *st, const uint8_t *req, size_t re
     return len;
 }
 
+#ifndef CP_DHCPD_PACKET_ONLY
 struct cp_dhcpd {
     struct udp_pcb *pcb;
     struct netif *netif;
@@ -202,6 +232,10 @@ static void dhcpd_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_
     (void)port;
     if (!p)
         return;
+    if (d->st.cfg.require_peer && port != DHCP_CLIENT_PORT) {
+        pbuf_free(p);
+        return;
+    }
     if (p->tot_len >= DHCP_FIXED_LEN && p->tot_len <= sizeof(req)) {
         pbuf_copy_partial(p, req, p->tot_len, 0);
         rlen = cp_dhcpd_process(&d->st, req, p->tot_len, rep, sizeof(rep), &bcast);
@@ -267,6 +301,14 @@ struct cp_dhcpd *cp_dhcpd_start(struct netif *netif, const struct cp_dhcpd_cfg *
     return d;
 }
 
+void cp_dhcpd_set_peer(struct cp_dhcpd *d, const uint8_t peer[6])
+{
+    if (!d) return;
+    LOCK_TCPIP_CORE();
+    cp_dhcpd_state_set_peer(&d->st, peer);
+    UNLOCK_TCPIP_CORE();
+}
+
 int cp_dhcpd_leased(const struct cp_dhcpd *d) { return d ? d->st.has_lease : 0; }
 
 void cp_dhcpd_stop(struct cp_dhcpd *d)
@@ -282,3 +324,5 @@ void cp_dhcpd_stop(struct cp_dhcpd *d)
     UNLOCK_TCPIP_CORE();
     free(d);
 }
+
+#endif /* CP_DHCPD_PACKET_ONLY */

@@ -30,6 +30,9 @@ struct bt_rfcomm_ops {
  * initiator=1: accessory opened L2CAP (will connect to remote_channel).
  * initiator=0: phone opened L2CAP (will accept any incoming DLCI). */
 struct bt_rfcomm *bt_rfcomm_create(int initiator, const struct bt_rfcomm_ops *ops);
+/* Opt-in strict responder. Only the advertised channel (1..30) is accepted;
+ * caller must enforce Bluetooth authentication and peer authorization. */
+struct bt_rfcomm *bt_rfcomm_create_responder(uint8_t channel, const struct bt_rfcomm_ops *ops);
 void bt_rfcomm_destroy(struct bt_rfcomm *rf);
 
 /* Initiator: opens multiplexer (DLCI 0) and then data channel (1..30). */

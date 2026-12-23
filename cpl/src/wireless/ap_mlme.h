@@ -37,6 +37,9 @@ struct ap_mlme_ops {
      * again from ap_mlme_poll. May be NULL. */
     int (*beacon_changed)(void *user);
     void *user;
+    /* Optional failure-reporting RNG. If set, it takes precedence over
+     * rand_bytes; failure refuses the association without sending WPA2 M1. */
+    int (*rand_bytes_checked)(void *user, uint8_t *out, size_t len);
 };
 
 struct ap_mlme_cfg {
@@ -181,6 +184,8 @@ struct ap_mlme {
 #define AP_TX_REPORT_EVERY 4u
 
 void ap_mlme_init(struct ap_mlme *ap, const struct ap_mlme_cfg *cfg, const struct ap_mlme_ops *ops);
+/* As above, but report failure to program the GTK (caller must free on failure). */
+int ap_mlme_init_checked(struct ap_mlme *ap, const struct ap_mlme_cfg *cfg, const struct ap_mlme_ops *ops);
 /* Frees what ap_mlme_init and BA sessions allocated (the STA is dropped without a frame). */
 void ap_mlme_free(struct ap_mlme *ap);
 

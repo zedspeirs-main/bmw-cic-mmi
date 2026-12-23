@@ -43,7 +43,7 @@ static void deliberate_exit_and_key_fallback() {
 }
 static void rejected_start_after_quick_return() {
     AaResume r = fresh();
-    AaDisplayDemand d = {0};
+    AaDisplayDemand d = {0, 0, 0};
     assert(d.command(r.desired, 0) == 0);
     assert(d.command(r.desired, 1) == 1); d.accepted(1);
     assert(r.focus(0));
@@ -58,7 +58,7 @@ static void rejected_start_after_quick_return() {
     assert(!r.returning && r.desired);
 }
 static void retry_rejected_stop_and_no_projection() {
-    AaDisplayDemand d = {1};
+    AaDisplayDemand d = {1, 1, 0};
     assert(d.command(0, 0) == 4);
     assert(d.command(0, 0) == 4); // stop request failed, try again
     d.accepted(4);
@@ -66,13 +66,29 @@ static void retry_rejected_stop_and_no_projection() {
     assert(d.command(1, 0) == 0); // no video configuration yet
 }
 static void explicit_connect_retries_failed_start() {
-    AaDisplayDemand d = {1};
+    AaDisplayDemand d = {1, 1, 0};
     assert(!d.manual_retry(1, 0) && d.requested); // still starting/closing
     assert(d.manual_retry(1, 1) && d.requested); // already visible
     assert(d.manual_retry(0, 0) && !d.requested); // failed; retry eligible
     assert(d.command(1, 1) == 1);
 }
+static void queued_start_is_not_displayed() {
+    AaDisplayDemand d = {0, 0, 0};
+    for (int i = 0; i < 3; ++i) {
+        assert(d.command(1, 1) == 1);
+        d.accepted(1);
+        assert(!d.retry_failed(0, 0));
+        assert(d.retry_failed(1, 0) == (i < 2));
+    }
+    assert(d.requested && !d.retry_failed(1, 0));
+    d.accepted(4);
+    assert(d.command(1, 1) == 1);
+    d.accepted(1);
+    assert(!d.retry_failed(1, 1));
+    assert(!d.retry_failed(1, 0)); // never force reopen after actual display
+}
 int main() {
+    queued_start_is_not_displayed();
     duplicate_and_unknown_focus();
     visibility_with_focus_suppressed();
     focus_loss_then_visibility();

@@ -1,0 +1,25 @@
+BMW CIC MMI - CORE SMOKE 1.0 / ELSO NATIV SAJAT TESZT
+Kiserleti SH4/QNX binaris, nem teljes MMI telepito!
+
+1. Kulon FAT32 pendrive (legalabb 128 MB szabad hely).
+2. A ZIP teljes tartalmat kozvetlenul a gyokerbe bontsd ki.
+   Ne keverd a regi AAP telepitovel vagy az elozo diagnosztikai ZIP-pel.
+3. Allo auto, stabil tapellatas, kesztyutarto USB. A mukodo AA kapcsolatat
+   elotte bontsd. Dugjad be a pendrive-ot a mar elindult CIC-be.
+   Ha nem keszul jelentés, probalj manualis CIC ujrainditast bedugott stickkel.
+4. Varj legalabb 2-3 percet. A teszt nem jelenit meg feliratot a kijelzon,
+   nem irja felul az AA-t, nem indit ujra, nem nyul a DSP-hez/flashhez.
+   Atmeneti /tmp konyvtarbol futtatja a sajat binarisokat, majd torli oket.
+5. Ellenorizd: CICSMOKE/REPORT.TXT es CICSMOKE/DONE.TXT.
+   NATIVE_RESULT=PASS csak a core loader + WPA2 PMK + AA bootstrap tesztet jelenti.
+   FAIL / NOT_RUN / hianyzo fajl eseten is kuldd a teljes eredmenyt.
+6. Tomoritsd ZIP-be a CICSMOKE es CICDIAG mappakat, kuldd vissza privat chatben.
+   A CICDIAG a pontos rendszerkonyvtarakat gyujti ki, kulcsok/logok nelkul.
+   Ne tedd ki nyilvanosan a rendszerkonyvtarakat.
+
+A futtato az eredeti QNX startup/importok mintajat koveti; a libc
+szukseges szimbolumait futaskor ellenorzi a DSO betoltese elott.
+A kod Linux SH4 emulacioban a tenyleges DSO dinamikus betoltesevel atment.
+A fizikai QNX loader/ABI nem igazolt. Nem telepit vagy cserel le semmit;
+ha hibazik, az onallo processz visszateresi kodjat naplozza.
+Ne futtassad vezetes kozben. Nem teljes Android Auto/CarPlay.

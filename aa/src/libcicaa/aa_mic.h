@@ -16,8 +16,8 @@
  * - Channel 5 arrives faster than real time and per utterance (AV start/stop): keep 0x31 until
  *   everything is played; hold 4 s after the microphone closes so the answer does not need
  *   another C4 <-> 0x31 switch (1-2 s each); prebuffer 0.35 s per utterance. */
-#ifdef CICAA_HOST_TEST
-/* Host test build: no io-audio. Same behaviour as before the microphone: refuse the open. */
+#if defined(CICAA_HOST_TEST) || defined(CICAA_SDK_FREE)
+/* Host or SDK-free experimental build: no verified io-audio ABI. Same behaviour as before the microphone: refuse the open. */
 static volatile int g_speech_want;
 static void mic_hold(int on) { (void)on; }
 static void mic_poll(aa_t *a) { (void)a; }

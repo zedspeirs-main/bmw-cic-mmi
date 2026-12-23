@@ -41,6 +41,24 @@ static int aap_lang_select(int cic, int force_hu) {
 
 struct AapText { const char* t[AAP_LANGS]; };
 static const AapText kAapTexts[] = {
+#ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
+ {{"Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Telefon párosítása"}},
+ {{"Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Egyező kód jóváhagyása"}},
+ {{"Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Párosítás megszakítása"}},
+ {{"Phone paired", "Phone paired", "Phone paired", "Phone paired", "Phone paired", "Phone paired", "Phone paired", "Telefon párosítva"}},
+ {{"Pairing not active", "Pairing not active", "Pairing not active", "Pairing not active", "Pairing not active", "Pairing not active", "Pairing not active", "Párosítás inaktív"}},
+ {{"Compare phone code: ", "Compare phone code: ", "Compare phone code: ", "Compare phone code: ", "Compare phone code: ", "Compare phone code: ", "Compare phone code: ", "Egyezzen a telefon kódjával: "}},
+ {{"Select BMW-CIC-MMI on phone", "Select BMW-CIC-MMI on phone", "Select BMW-CIC-MMI on phone", "Select BMW-CIC-MMI on phone", "Select BMW-CIC-MMI on phone", "Select BMW-CIC-MMI on phone", "Select BMW-CIC-MMI on phone", "A telefonon válaszd a BMW-CIC-MMI-t"}},
+ {{"Confirm on phone; waiting", "Confirm on phone; waiting", "Confirm on phone; waiting", "Confirm on phone; waiting", "Confirm on phone; waiting", "Confirm on phone; waiting", "Confirm on phone; waiting", "Erősítsd meg a telefonon; várakozás"}},
+ {{"Cancelling pairing", "Cancelling pairing", "Cancelling pairing", "Cancelling pairing", "Cancelling pairing", "Cancelling pairing", "Cancelling pairing", "Párosítás megszakítása..."}},
+ {{"Pairing failed or cancelled", "Pairing failed or cancelled", "Pairing failed or cancelled", "Pairing failed or cancelled", "Pairing failed or cancelled", "Pairing failed or cancelled", "Pairing failed or cancelled", "Sikertelen vagy megszakított párosítás"}},
+ {{"Pairing unavailable", "Pairing unavailable", "Pairing unavailable", "Pairing unavailable", "Pairing unavailable", "Pairing unavailable", "Pairing unavailable", "Párosítás nem elérhető"}},
+ {{"Disconnect Android Auto first", "Disconnect Android Auto first", "Disconnect Android Auto first", "Disconnect Android Auto first", "Disconnect Android Auto first", "Disconnect Android Auto first", "Disconnect Android Auto first", "Előbb válaszd le az Android Autót"}},
+ {{"Connection: automatic", "Connection: automatic", "Verbindung: automatisch", "Connection: automatic", "Connection: automatic", "Connection: automatic", "Connection: automatic", "Kapcsolat: automatikus"}},
+ {{"USB only", "USB only", "Nur USB", "USB only", "USB only", "USB only", "USB only", "Csak USB"}},
+ {{"Wireless only", "Wireless only", "Nur WLAN", "Wireless only", "Wireless only", "Wireless only", "Wireless only", "Csak vezeték nélküli"}},
+ {{"USB only (radio unavailable)", "USB only", "Nur USB", "USB only", "USB only", "USB only", "USB only", "Csak USB (nincs Wi-Fi)"}},
+#endif
  {{"Connect the phone via USB...", "Conecta el móvil por USB...", "Telefon per USB verbinden...", "Branchez le téléphone en USB...", "Collega il telefono via USB...", "Sluit de telefoon aan via USB...", "Ligue o telemóvel por USB...", "Csatlakoztasd a telefont USB-n..."}},
  {{"Closing previous video, wait a few seconds", "Cerrando vídeo anterior, espera unos segundos", "Vorheriges Video wird beendet, bitte warten", "Fermeture de la vidéo précédente, patientez", "Chiusura video precedente, attendi qualche secondo", "Vorige video wordt gesloten, even geduld", "A fechar o vídeo anterior, aguarde", "Az előző videó bezárása folyamatban, várj"}},
  {{"libcicaa.so missing (install)", "Falta libcicaa.so (instalar)", "libcicaa.so fehlt (installieren)", "libcicaa.so manquant (installer)", "Manca libcicaa.so (installare)", "libcicaa.so ontbreekt (installeren)", "Falta libcicaa.so (instalar)", "Hiányzik a libcicaa.so (telepítsd újra)"}},
@@ -123,6 +141,15 @@ static const AapText kAapTexts[] = {
  {{"AA: session active", "AA: sesión activa", "AA: Sitzung aktiv", "AA : session active", "AA: sessione attiva", "AA: sessie actief", "AA: sessão ativa", "AA: aktív munkamenet"}},
  {{"AA: AOA accessory detected", "AA: accesorio AOA detectado", "AA: AOA-Zubehoer erkannt", "AA : accessoire AOA détecté", "AA: accessorio AOA rilevato", "AA: AOA-accessoire gevonden", "AA: acessório AOA detetado", "AA: AOA-eszköz észlelve"}},
  {{"AA: phone detected, switching to AOA", "AA: móvil detectado, cambiando a AOA", "AA: Telefon erkannt, wechsle zu AOA", "AA : téléphone détecté, passage en AOA", "AA: telefono rilevato, passaggio ad AOA", "AA: telefoon gevonden, overschakelen naar AOA", "AA: telemóvel detetado, a mudar para AOA", "AA: telefon észlelve, váltás AOA módra"}},
+ {{"Starting automatic connection...", "Starting automatic connection...", "Starting automatic connection...", "Starting automatic connection...", "Starting automatic connection...", "Starting automatic connection...", "Starting automatic connection...", "Automatikus csatlakozás indítása..."}},
+ {{"Starting wireless radio...", "Starting wireless radio...", "Starting wireless radio...", "Starting wireless radio...", "Starting wireless radio...", "Starting wireless radio...", "Starting wireless radio...", "Vezeték nélküli adapter indítása..."}},
+ {{"Waiting for wireless Android Auto...", "Waiting for wireless Android Auto...", "Waiting for wireless Android Auto...", "Waiting for wireless Android Auto...", "Waiting for wireless Android Auto...", "Waiting for wireless Android Auto...", "Waiting for wireless Android Auto...", "Várakozás a vezeték nélküli Android Autóra..."}},
+ {{"Wireless connection failed", "Wireless connection failed", "Wireless connection failed", "Wireless connection failed", "Wireless connection failed", "Wireless connection failed", "Wireless connection failed", "Vezeték nélküli csatlakozás sikertelen"}},
+ {{"Wireless radio launcher failed", "Wireless radio launcher failed", "Wireless radio launcher failed", "Wireless radio launcher failed", "Wireless radio launcher failed", "Wireless radio launcher failed", "Wireless radio launcher failed", "A rádió szolgáltatása nem indult el"}},
+ {{"Waiting for phone or wireless adapter...", "Waiting for phone or wireless adapter...", "Waiting for phone or wireless adapter...", "Waiting for phone or wireless adapter...", "Waiting for phone or wireless adapter...", "Waiting for phone or wireless adapter...", "Waiting for phone or wireless adapter...", "Telefon vagy Wi-Fi adapter keresése..."}},
+ {{"No eligible transport", "No eligible transport", "No eligible transport", "No eligible transport", "No eligible transport", "No eligible transport", "No eligible transport", "Nem található megfelelő csatlakozás"}},
+ {{"Wireless cleanup failed", "Wireless cleanup failed", "Wireless cleanup failed", "Wireless cleanup failed", "Wireless cleanup failed", "Wireless cleanup failed", "Wireless cleanup failed", "A vezeték nélküli kapcsolat lezárása sikertelen"}},
+ {{"Radio cleanup uncertain; restart required", "Radio cleanup uncertain; restart required", "Radio cleanup uncertain; restart required", "Radio cleanup uncertain; restart required", "Radio cleanup uncertain; restart required", "Radio cleanup uncertain; restart required", "Radio cleanup uncertain; restart required", "Rádió lezárási hiba; újraindítás szükséges"}},
 };
 
 static int aap_streq(const char* a, const char* b) {

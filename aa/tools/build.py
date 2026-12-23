@@ -117,8 +117,8 @@ def patched_sources(b, mbedtls):
     return out
 
 
-def build_libcicaa(t, b, mbedtls):
-    obj = b / 'obj'
+def build_libcicaa(t, b, mbedtls, wireless_experimental=False):
+    obj = b / ('obj-radio-experimental' if wireless_experimental else 'obj')
     obj.mkdir(parents=True, exist_ok=True)
     inc = ['-I' + str(SRC / 'libcicaa'), '-I' + str(SRC / 'common'),
            '-I' + str(mbedtls / 'include'), '-I' + str(mbedtls / 'library')]
@@ -128,6 +128,11 @@ def build_libcicaa(t, b, mbedtls):
     srcs = [patched.get(f.name, f) for f in sorted((mbedtls / 'library').glob('*.c'))
             if f.name not in ('net_sockets.c', 'timing.c')]
     srcs += [SRC / 'libcicaa' / (n + '.c') for n in ('aa_core', 'aa_usb_qnx', 'cicaa', 'aa_video', 'aa_video_native')]
+    if wireless_experimental:
+        flags += ['-DCICAA_EXPERIMENTAL_RADIO', '-I' + str(ROOT.parent / 'shared')]
+        srcs += [SRC / 'libcicaa' / (n + '.c') for n in
+                 ('aa_tcp', 'aa_wl_bootstrap', 'aa_wl_worker', 'aa_radio_ipc',
+                  'aa_radio_projection', 'aa_radio_runtime', 'aa_radio_launcher', 'aa_pair_ui')]
     objs = []
     cfg = (SRC / 'libcicaa/cicaa_config.h').stat().st_mtime   # mbed TLS objects depend on it
     for f in srcs:
@@ -136,8 +141,10 @@ def build_libcicaa(t, b, mbedtls):
         if not o.exists() or o.stat().st_mtime < max(f.stat().st_mtime, cfg) or f in patched.values() or own:
             t.run('ntosh-gcc-3.3.5', flags + ['-c', f, '-o', o], quiet=not own)
         objs.append(o)
-    lib = b / 'libcicaa.so'
-    t.run('ntosh-gcc-3.3.5', ['-m4', '-ml', '-shared', '-Wl,-z,defs', '-Wl,-soname,libcicaa.so', '-o', lib] + objs + ['-lusbdi', '-lasound', '-lc'])
+    lib = b / ('libcicaa.experimental.so' if wireless_experimental else 'libcicaa.so')
+    libs = ['-lusbdi', '-lasound'] + (['-lsocket'] if wireless_experimental else []) + ['-lc']
+    t.run('ntosh-gcc-3.3.5', ['-m4', '-ml', '-shared', '-Wl,-z,defs',
+                              '-Wl,-soname,' + lib.name, '-o', lib] + objs + libs)
     t.run('ntosh-strip', ['--strip-unneeded', lib])
     return lib
 

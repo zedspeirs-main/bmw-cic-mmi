@@ -12,6 +12,7 @@
 #include "bt/bt_hci_usb.h"
 #include "cp_stream.h"
 #include "wireless/rtl_usb.h"
+#include "wireless/cp_ap_profile.h"
 
 struct cp_wireless;
 
@@ -47,6 +48,28 @@ struct cp_wireless_cfg {
  * them after cp_wireless_stop). bt_usb may be NULL to run WLAN SoftAP alone. */
 struct cp_wireless *cp_wireless_start(struct rtl_usb *wlan_usb, struct bt_hci_usb *bt_usb,
                                       const struct cp_wireless_cfg *cfg);
+/* Experimental AP-only radio provider. No Bonjour, AirPlay, Bluetooth or
+ * persistent credentials. Caller owns USB and must enforce exclusive radio
+ * use. Caller-provided random function must be cryptographically secure.
+ * Station callbacks execute under the radio lock: enqueue notifications only;
+ * do not synchronously call AP lifecycle/query functions from them. */
+struct cp_wireless_ap_cfg {
+    struct cp_ap_profile profile;
+    const char *fw_dir;
+    cp_ap_random_fn random;
+    void (*on_sta_authorized)(void *user, const uint8_t sta_mac[6]);
+    void (*on_sta_disconnected)(void *user, const uint8_t sta_mac[6], int why);
+    void *user;
+};
+struct netif;
+struct cp_wireless *cp_wireless_start_ap(struct rtl_usb *wlan_usb,
+                                         const struct cp_wireless_ap_cfg *cfg);
+/* Generic AP only: borrowed lwIP netif, not a POSIX interface or descriptor.
+ * Stop all listener/stream users before cp_wireless_stop; no concurrent stop. */
+struct netif *cp_wireless_ap_netif(struct cp_wireless *w);
+/* 1 while the RX worker is running; 0 after USB failure. Not proof of association. */
+int cp_wireless_ap_alive(struct cp_wireless *w);
+
 void cp_wireless_stop(struct cp_wireless *w);
 /* After cp_wireless_start returned NULL: the step it failed at, e.g. "Wi-Fi firmware load", for the screen. */
 const char *cp_wireless_failed_step(void);

@@ -22,15 +22,24 @@ struct cp_dhcpd_cfg {
     uint8_t client_ip[4]; /* e.g. {192, 168, 50, 2} */
     uint8_t netmask[4];   /* e.g. {255, 255, 255, 0} */
     uint32_t lease_sec;   /* 0 -> 86400 */
+    int require_peer;     /* opt-in: only the current WPA2-authorized STA */
 };
 
 struct cp_dhcpd_state {
     struct cp_dhcpd_cfg cfg;
     uint8_t leased_mac[6];
     int has_lease;
+    uint8_t peer_mac[6];
+    int has_peer;
 };
 
 void cp_dhcpd_state_init(struct cp_dhcpd_state *st, const struct cp_dhcpd_cfg *cfg);
+
+/* Updates the authorized Wi-Fi station and invalidates the previous lease.
+ * NULL clears authorization. MAC is the Wi-Fi association MAC (not BT MAC). */
+void cp_dhcpd_state_set_peer(struct cp_dhcpd_state *st, const uint8_t peer[6]);
+/* Same operation on the live server, acquires lwIP core lock. */
+void cp_dhcpd_set_peer(struct cp_dhcpd *d, const uint8_t peer[6]);
 
 /* Processes one BOOTP/DHCP request payload (UDP port 67).
  * Returns reply length (> 0) written into out (capacity >= 576), 0 if ignored.

@@ -1,0 +1,33 @@
+BMW CIC MMI 0.2.0-alpha - KISERLETI, CIC HIGH C1A / QNX 6.3.2 SHLE
+Az eredeti libcicaa.so, DSP, cicaalive es dspload valtozatlan marad.
+A telepito 0.1.0 vagy 0.1.1 alpha pontos binaris egyezeset koveteli.
+1. Friss, ellenorzott FAT32 pendrive gyokerebe bontsd ki a ZIP-et.
+2. Ha a nativ backend is kell, a pendrive-on futtasd Windows PowerShellbol:
+   powershell -NoProfile -ExecutionPolicy Bypass -File E:\PREPARE.ps1
+   (E: helyett a pendrive betuje). Linuxon:
+   python3 ELSO_MAG.py CICMMI20/SEED.BIN
+   Az egyedi magfajlt ne masold, ne oszd meg es ne hasznald masik CIC-en.
+3. Biztonsagos levalasztas, allo auto, telefon/adapter kihuzva, stabil tapellatas.
+   Legyen fuggetlen helyreallitasi lehetoseg. Ne hasznald vezetes kozben.
+4. MMIMODE.TXT alapertelmezese INSTALL. Az USB-t a kesztyutartoba dugd.
+   Varj, amig a muvelet befejezodik; ne huzd ki kozben. Nincs automatikus reboot.
+5. CICBOOT.TXT: INSTALL_RESULT=PASS, FLASH_READONLY=PASS, WRAPPER_EXIT=0.
+   NATIVE_BACKEND=ENABLED: az uj nativ motor betoltese engedelyezett.
+   NATIVE_BACKEND=LEGACY_FALLBACK: az uj HMI a regi vezetekes motort hasznalja.
+   NATIVE_PREFLIGHT=FAIL_LEGACY_RETAINED: ne probald kezzel aktivalni!
+   A pendrive-ot csak befejezes utan tavolitsd el, majd inditsd ujra a CIC-et.
+6. Allo auto: csatlakozas, hang, alkalmazasok, PDC es visszateres.
+   Az uj motorban mikrofon/beszedhang nem tamogatott, mediahang kiserleti.
+   A wireless auto mod meg nem aktiv. Elso parositas interaktiv terminalt
+   igenyel, hatjegyu kod egyeztetesevel. Ne hozz letre ready.on fajlt kezzel.
+   Megbizhato interaktiv terminalon, levalasztott AA mellett: /bin/ksh /mnt/hbdebug/aap/radio/pair.sh
+   RTL8821CU WiFi/BT (0bda:c820) fejlesztoi adapter, nem altalanos dongle.
+7. Ha az uj motor hibazik, MMIMODE.TXT=LEGACY, majd USB es ujrainditas:
+   az uj HMI mellett visszaall a regi motor. Teljes visszaallitas: ROLLBACK.
+   Orizd meg a CICMMI20/BACKUP mappat. A mag es a kotest tarolo privat radio
+   mappa nem kerul visszamasolasra vagy torlesre rollbackkor.
+   NATIVE mod: mar telepitett HMI-n a nativ kapu ujraprobalasa, ha a korabbi
+   naplo alapjan indokolt. Ha a mag mar a CIC-en van, ne generalj ujat.
+   LOGS mod: csak szurt HMI esemenyek, ha naplozas aktiv.
+A csomag keresztforditott, host tesztelt; a nativ CIC futas meg nincs igazolva.
+A FAT32-rol torolt magfajl visszaallithato lehet: ne add masnak a pendrive-ot.

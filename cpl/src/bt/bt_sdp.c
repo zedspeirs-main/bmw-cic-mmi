@@ -140,10 +140,26 @@ static int attr_wanted(const struct elem *ids, uint16_t id)
 }
 
 /* The wanted attributes of record r as one sequence. Both records are under 256 bytes. */
-static size_t build_record(int r, const struct elem *ids, uint8_t *out)
+static size_t build_record(int r, const struct elem *ids, uint8_t *out,
+                           const struct bt_sdp_service *service)
 {
     const struct attr *a = r == 0 ? IAP2_ATTRS : PNP_ATTRS;
     size_t n = r == 0 ? sizeof(IAP2_ATTRS) / sizeof(a[0]) : sizeof(PNP_ATTRS) / sizeof(a[0]);
+    uint8_t generic_class[sizeof(A_IAP2_CLASS)];
+    uint8_t generic_proto[sizeof(A_IAP2_PROTO)];
+    struct attr generic_attrs[] = {
+        {0x0001, generic_class, sizeof(generic_class)},
+        {0x0004, generic_proto, sizeof(generic_proto)},
+        A(0x0005, A_BROWSE),
+    };
+    if (service) {
+        memcpy(generic_class, A_IAP2_CLASS, sizeof(generic_class));
+        memcpy(generic_class + 3, service->uuid, 16);
+        memcpy(generic_proto, A_IAP2_PROTO, sizeof(generic_proto));
+        generic_proto[sizeof(generic_proto) - 1] = service->channel;
+        a = generic_attrs;
+        n = sizeof(generic_attrs) / sizeof(generic_attrs[0]);
+    }
     size_t o = 2;
     if (attr_wanted(ids, 0x0000)) { /* ServiceRecordHandle */
         static const uint8_t h[4] = {0x09, 0x00, 0x00, 0x0a}; /* id 0x0000, then a uint32 */
@@ -165,7 +181,8 @@ static size_t build_record(int r, const struct elem *ids, uint8_t *out)
 }
 
 /* A record matches a search pattern when it contains every UUID of it. */
-static int record_matches(int r, const struct elem *pattern)
+static int record_matches(int r, const struct elem *pattern,
+                          const struct bt_sdp_service *service)
 {
     static const uint8_t base[12] = {0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb};
     size_t o = 0, n;
@@ -185,7 +202,10 @@ static int record_matches(int r, const struct elem *pattern)
             u = ((uint32_t)get_be16(e.data) << 16) | get_be16(e.data + 2);
         else
             is_short = 0;
-        if (r == 0)
+        if (service)
+            ok = (e.len == 16 && memcmp(e.data, service->uuid, 16) == 0) ||
+                 (is_short && (u == 0x0100 || u == 0x0003 || u == 0x1002));
+        else if (r == 0)
             ok = is_short ? (u == 0x0100 || u == 0x0003 || u == 0x1101 || u == 0x1002)
                           : (e.len == 16 && memcmp(e.data, BT_UUID_IAP2_ACCESSORY, 16) == 0);
         else
@@ -194,7 +214,7 @@ static int record_matches(int r, const struct elem *pattern)
             return 0;
         uuids++;
     }
-    return uuids > 0;
+    return uuids > 0 && (!service || o == pattern->len);
 }
 
 static size_t sdp_error(uint8_t *out, uint16_t tid, uint16_t code)
@@ -206,11 +226,13 @@ static size_t sdp_error(uint8_t *out, uint16_t tid, uint16_t code)
     return 7;
 }
 
-size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, size_t out_cap)
+static size_t sdp_server(const uint8_t *req, size_t req_len, uint8_t *out, size_t out_cap,
+                         const struct bt_sdp_service *service)
 {
     struct elem pattern = {0, NULL, 0}, ids = {0, NULL, 0};
     uint8_t list[640];
     size_t list_len = 0, o = 0, n;
+    int records = service ? 1 : RECORDS;
 
     if (!req || !out || req_len < 5 || out_cap < 64)
         return 0;
@@ -218,7 +240,7 @@ size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, si
     uint16_t tid = get_be16(req + 1);
     size_t plen = get_be16(req + 3);
     const uint8_t *p = req + 5;
-    if (plen + 5u > req_len)
+    if (plen + 5u > req_len || (service && plen + 5u != req_len))
         return sdp_error(out, tid, 0x0004); /* invalid PDU size */
 
     if (pdu != SDP_SERVICE_SEARCH_REQ && pdu != SDP_SERVICE_ATTR_REQ && pdu != SDP_SERVICE_SEARCH_ATTR_REQ)
@@ -228,7 +250,7 @@ size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, si
         if (plen < 4)
             return sdp_error(out, tid, 0x0003);
         uint32_t h = ((uint32_t)get_be16(p) << 16) | get_be16(p + 2);
-        for (int r = 0; r < RECORDS; r++)
+        for (int r = 0; r < records; r++)
             if (HANDLES[r] == h)
                 only = r;
         if (only < 0)
@@ -245,9 +267,11 @@ size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, si
     o += 2;
 
     if (pdu == SDP_SERVICE_SEARCH_REQ) {
+        if (service && (!max || o + 1 != plen || p[o] != 0))
+            return sdp_error(out, tid, 0x0003);
         unsigned count = 0;
-        for (int r = 0; r < RECORDS; r++) {
-            if (count < max && record_matches(r, &pattern)) {
+        for (int r = 0; r < records; r++) {
+            if (count < max && record_matches(r, &pattern, service)) {
                 put_be32(out + 9 + 4 * count, HANDLES[r]);
                 count++;
             }
@@ -265,6 +289,20 @@ size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, si
     if (!(n = elem_read(p + o, plen - o, &ids)) || ids.type != 6 || max < 7)
         return sdp_error(out, tid, 0x0003);
     o += n;
+    if (service) {
+        size_t pos = 0;
+        struct elem id;
+        while (pos < ids.len) {
+            size_t used = elem_read(ids.data + pos, ids.len - pos, &id);
+            if (!used || id.type != 1 || (id.len != 2 && id.len != 4) ||
+                (id.len == 4 && get_be16(id.data) > get_be16(id.data + 2)))
+                return sdp_error(out, tid, 0x0003);
+            pos += used;
+        }
+        if (!ids.len || o >= plen ||
+            !((p[o] == 0 && o + 1 == plen) || (p[o] == 2 && o + 3 == plen)))
+            return sdp_error(out, tid, 0x0005);
+    }
     /* Continuation state: ours is the 2-byte offset into the list, which is the same each time it is built. */
     size_t from = 0;
     if (o < plen && p[o] == 2 && o + 3 <= plen)
@@ -273,12 +311,12 @@ size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, si
         return sdp_error(out, tid, 0x0005); /* invalid continuation state */
 
     if (only >= 0) {
-        list_len = build_record(only, &ids, list);
+        list_len = build_record(only, &ids, list, service);
     } else {
         list_len = 3; /* a sequence with a 16-bit length: two records can pass 255 bytes */
-        for (int r = 0; r < RECORDS; r++)
-            if (record_matches(r, &pattern))
-                list_len += build_record(r, &ids, list + list_len);
+        for (int r = 0; r < records; r++)
+            if (record_matches(r, &pattern, service))
+                list_len += build_record(r, &ids, list + list_len, service);
         list[0] = 0x36;
         put_be16(list + 1, (uint16_t)(list_len - 3));
     }
@@ -303,6 +341,42 @@ size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, si
     }
     put_be16(out + 3, (uint16_t)(o - 5));
     return o;
+}
+
+size_t bt_sdp_server_handle(const uint8_t *req, size_t req_len, uint8_t *out, size_t out_cap)
+{
+    return sdp_server(req, req_len, out, out_cap, NULL);
+}
+
+int bt_sdp_service_valid(const struct bt_sdp_service *service)
+{
+    unsigned i, nonzero = 0;
+    if (!service || !service->channel || service->channel > 30)
+        return 0;
+    for (i = 0; i < 16; ++i)
+        nonzero |= service->uuid[i];
+    return nonzero != 0;
+}
+
+size_t bt_sdp_server_handle_service(const struct bt_sdp_service *service,
+                                    const uint8_t *req, size_t req_len,
+                                    uint8_t *out, size_t out_cap)
+{
+    if (!bt_sdp_service_valid(service))
+        return 0;
+    return sdp_server(req, req_len, out, out_cap, service);
+}
+
+size_t bt_sdp_service_eir(const struct bt_sdp_service *service, uint8_t *out, size_t out_cap)
+{
+    unsigned i;
+    if (!bt_sdp_service_valid(service) || !out || out_cap < 18)
+        return 0;
+    out[0] = 17;
+    out[1] = 0x07; /* Complete List of 128-bit Service Class UUIDs */
+    for (i = 0; i < 16; ++i)
+        out[2 + i] = service->uuid[15 - i];
+    return 18;
 }
 
 size_t bt_sdp_client_build_iap2_req(uint16_t tid, uint8_t *out, size_t out_cap)

@@ -1,0 +1,24 @@
+BMW CIC MMI 0.1.0 ALPHA - HMI ONLY
+Experimental, NOT yet tested inside HmiMain on a vehicle.
+Personal/noncommercial use only. Original AAPlugin notices included.
+
+Target: E60/E61 CIC HIGH, exact upstream AAPlugin 1.1.1 installation.
+The existing wired Android Auto backend, DSP, certificates and manifest
+remain unchanged. The new HMI is compiled from our SDK-free source:
+Hungarian UI, BMW CIC MMI menu, focus/visibility auto-resume.
+Wireless AA and CarPlay are NOT included. Normal vehicle events are
+NOT yet validated. Stationary vehicle only; stable external power.
+
+Extract onto a separate FAT32 stick, root. Do not mix with other installers.
+Default MMIMODE.TXT is CHECK (read-only preflight). Insert only after CIC
+has fully started and existing AA is disconnected. Return CICBOOT.TXT.
+If preflight passes, verify a working independent recovery route before
+choosing INSTALL. INSTALL backs up the exact baseline HMI files to
+CICMMI/BACKUP, stages and compares files, and performs a guarded replacement.
+No automatic reboot. Only reboot manually if log says INSTALL_RESULT=PASS
+and FLASH_READONLY=PASS and WRAPPER_EXIT=0. Remove stick first.
+To restore, set MMIMODE.TXT to ROLLBACK (ASCII LF), insert after full boot,
+check log, then manually restart only after ROLLBACK_RESULT=PASS.
+Do not delete BACKUP. USB rollback requires a working USB script trigger;
+if HmiMain cannot start, recovery may require independent service access.
+A successful standalone core smoke does not prove HmiMain runtime ABI.

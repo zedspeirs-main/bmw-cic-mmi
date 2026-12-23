@@ -1,0 +1,37 @@
+BMW CIC MMI 0.2.1-alpha - KISERLETI, CIC HIGH C1A / QNX 6.3.2 SHLE
+Uj: Bluetooth-parositas kozvetlenul a magyar BMW CIC MMI menuben.
+A 0.1.0, 0.1.1 vagy 0.2.0 alpha pontosan egyezo telepiteserol frissit.
+Az eredeti vezetekes backend, DSP, cicaalive es dspload valtozatlan.
+A 0.2.0 nativ binarisait, magjat es meglevo Bluetooth-koteset sem irja felul.
+1. Ellenorzott FAT32 pendrive gyokeret hasznald; a korabbi BACKUP mappakat orizd meg.
+2. Ha a 0.2.0 nativ backendje mar telepitve van (NATIVE_BACKEND=ENABLED),
+   vagy korabban mar felmasolta a magot a CIC-re, NE generalj uj magot.
+   Ha meg nem volt mag a CIC-en, PC-n generalj egyedit a pendrive-on:
+   Linux: cd /pendrive/mountpont && python3 ELSO_MAG.py CICMMI21/SEED.BIN
+   Windows: powershell -NoProfile -ExecutionPolicy Bypass -File E:\PREPARE.ps1
+   (E: helyett a pendrive betuje). Ne oszd meg es ne hasznald masik CIC-en.
+3. Allo auto, stabil tapellatas, telefon es radio adapter kihuzva.
+   Legyen fuggetlen helyreallitasi lehetoseg. Ne hasznald vezetes kozben.
+4. MMIMODE.TXT=INSTALL. Biztonsagos levalasztas, pendrive a kesztyutartoba.
+   Varj a befejezesig. Nincs automatikus reboot.
+5. CICBOOT.TXT: INSTALL_RESULT=PASS, FLASH_READONLY=PASS, WRAPPER_EXIT=0.
+   NATIVE_BACKEND=ENABLED: az uj motor engedelyezett.
+   NATIVE_BACKEND=LEGACY_FALLBACK: az uj HMI a regi vezetekes motort hasznalja.
+   NATIVE_PREFLIGHT=FAIL_LEGACY_RETAINED: ne aktivald kezzel.
+   Csak sikeres befejezes utan tavolitsd el a pendrive-ot, es inditsd ujra a CIC-et.
+6. Vezetek nelkuli teszt: a fejlesztoi RTL8821CU WiFi/BT adapter (0bda:c820)
+   legyen csatlakoztatva. AA kapcsolat ne fusson. A menuben Telefon parositasa,
+   majd a telefon Bluetooth beallitasaiban valaszd a BMW-CIC-MMI eszkozt.
+   Ellenorizd a ket hatjegyu kodot; csak egyezes eseten hagyd jova mindket oldalon.
+   Eltero kod eseten a Levalasztas gombbal cancel vagy telefonon elutasitas.
+   Siker eseten az automatikus mod elerheto; mar parositott telefon eseten
+   az elozo hitelesitett kotes megmarad. Egy telefon kotese tamogatott.
+   Ha nem jelenik meg a kod, ne talalgass. A teszt naplojat kuldd el.
+   Az uj motorban mikrofon/beszedhang nem tamogatott. Mediahang kiserleti.
+7. Ha hibat tapasztalsz: MMIMODE.TXT=LEGACY az uj motor letiltasahoz;
+   ROLLBACK visszaallitja a kozvetlenul elozo HMI-t. Ujrainditas szukseges.
+   Az eredeti runtime, 0.2.0 nativ verziok es a privat mag/kotes megmaradnak.
+   NATIVE mod: uj nativ kapu ujraprobalasa mar telepitett HMI-n.
+   LOGS: szurt HMI naplo, ha engedelyezett.
+A csomag keresztforditott, host tesztelt; valodi CIC-es radio mukodes meg nincs igazolva.
+A FAT32-rol torolt mag visszaallithato lehet: ne add masnak a pendrive-ot.

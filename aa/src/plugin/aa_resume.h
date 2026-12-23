@@ -39,19 +39,25 @@ struct AaResume {
 /* Poll-thread-only request latch. A request rejected while the old display
  * is closing must be reconsidered on the next poll, not lost forever. */
 struct AaDisplayDemand {
-    int requested;
+    int requested, attempts, confirmed;
+    // Only retry a start that never displayed, after its worker has fully closed.
+    bool retry_failed(int idle, int shown) {
+        if (shown) confirmed = 1;
+        if (!requested || confirmed || !idle || attempts >= 3) return false;
+        requested = 0; return true;
+    }
     int command(int want, int ready) const {
         if (!want && requested) return 4;
         if (want && !requested && ready) return 1;
         return 0;
     }
-    void accepted(int cmd) { if (cmd == 1) requested = 1; else if (cmd == 4) requested = 0; }
+    void accepted(int cmd) { if (cmd == 1) { requested = 1; ++attempts; confirmed = 0; } else if (cmd == 4) { requested = attempts = confirmed = 0; } }
     /* An explicit Connect may retry a failed native start, but cannot
        discard an outstanding start/stop while the worker is still busy. */
     bool manual_retry(int busy, int displayed) {
         if (displayed) return true;
         if (busy) return false;
-        requested = 0; return true;
+        requested = attempts = confirmed = 0; return true;
     }
 };
 #endif

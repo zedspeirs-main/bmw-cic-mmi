@@ -23,6 +23,7 @@ struct cp_net_eth_cfg {
     uint16_t mtu;       /* 0 -> 1500 */
     cp_net_eth_tx_fn tx;
     void *tx_user;
+    int no_default_route; /* opt-in: do not replace the lwIP default netif */
 };
 
 struct cp_net_eth *cp_net_eth_start(const struct cp_net_eth_cfg *cfg);

@@ -174,9 +174,13 @@ static uint64_t thread_cpu_us(void)
 
 static int thread_prio(void)
 {
+#ifdef CIC_SDK_FREE_USB
+    return -1; /* diagnostic only; avoid unverified sched_param ABI */
+#else
     struct sched_param sp;
     int policy;
     return pthread_getschedparam(pthread_self(), &policy, &sp) == 0 ? sp.sched_priority : -1;
+#endif
 }
 
 /* ---------------- lwIP, once ---------------- */

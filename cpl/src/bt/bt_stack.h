@@ -14,6 +14,7 @@
 
 #include "bt_hci_usb.h"
 #include "cp_stream.h"
+#include "bt_sdp.h"
 
 struct bt_stack;
 
@@ -34,6 +35,12 @@ struct bt_stack_cfg {
  * event + ACL reader threads). Does not take ownership of usb (caller closes
  * usb after bt_stack_stop). Returns NULL on failure. */
 struct bt_stack *bt_stack_start(struct bt_hci_usb *usb, const struct bt_stack_cfg *cfg);
+/* Experimental generic service for one explicitly approved, previously bonded
+ * peer (MSB-first). No new pairing or iAP2 auto-page in this mode. The service
+ * and address are copied; caller owns USB, as with bt_stack_start. */
+struct bt_stack *bt_stack_start_service(struct bt_hci_usb *usb, const struct bt_stack_cfg *cfg,
+                                        const struct bt_sdp_service *service,
+                                        const uint8_t approved_peer[6]);
 void bt_stack_stop(struct bt_stack *bt);
 
 /* Local Bluetooth address ("AA:BB:CC:DD:EE:FF") and raw 6 bytes (MSB first). */

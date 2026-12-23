@@ -61,6 +61,7 @@ struct bt_rfcomm {
     struct bt_rfcomm_ops ops;
     int initiator;
     uint8_t data_dlci;
+    uint8_t allowed_dlci; /* strict responder, 0 = legacy */
     uint16_t mtu;
     int credit_flow;
     int mux_up;
@@ -172,6 +173,9 @@ static void handle_mcc(struct bt_rfcomm *rf, const uint8_t *data, size_t len)
 
     if (type == MCC_PN && vlen >= 8) {
         uint8_t dlci = val[0] & 0x3fu;
+        if (rf->allowed_dlci && (!is_cmd || !rf->mux_up ||
+                                 dlci != rf->allowed_dlci || rf->data_up))
+            return;
         uint16_t peer_mtu = (uint16_t)(val[4] | ((uint16_t)val[5] << 8));
         if (peer_mtu >= 23 && peer_mtu < rf->mtu)
             rf->mtu = peer_mtu;
@@ -205,6 +209,8 @@ static void handle_mcc(struct bt_rfcomm *rf, const uint8_t *data, size_t len)
         }
     } else if (type == MCC_MSC && vlen >= 2) {
         uint8_t dlci = val[0] >> 2;
+        if (rf->allowed_dlci && (!rf->data_up || dlci != rf->allowed_dlci))
+            return;
         if (is_cmd) {
             /* Echo MSC response. */
             (void)send_mcc(rf, MCC_MSC, 0, val, vlen);
@@ -259,6 +265,15 @@ void bt_rfcomm_input(struct bt_rfcomm *rf, const uint8_t *data, size_t len)
     }
 
     const uint8_t *payload = data + hdr_len + extra_credit;
+    if (rf->allowed_dlci) {
+        if (dlci && (dlci != rf->allowed_dlci || !rf->mux_up)) {
+            if (ftype == RF_SABM)
+                (void)send_frame(rf, dlci, !rf->initiator, RF_DM | RF_PF, 0, 0, NULL, 0);
+            return;
+        }
+        if (ftype == RF_UIH && (dlci ? !rf->data_up : !rf->mux_up))
+            return;
+    }
 
     if (ftype == RF_SABM) {
         /* Responder accepts DLCI 0 or data DLCI. */
@@ -458,6 +473,17 @@ struct bt_rfcomm *bt_rfcomm_create(int initiator, const struct bt_rfcomm_ops *op
     pthread_cond_init(&rf->rx_cond, &ca);
     pthread_cond_init(&rf->tx_cond, &ca);
     pthread_condattr_destroy(&ca);
+    return rf;
+}
+
+struct bt_rfcomm *bt_rfcomm_create_responder(uint8_t channel, const struct bt_rfcomm_ops *ops)
+{
+    struct bt_rfcomm *rf;
+    if (channel < 1 || channel > 30 || !ops || !ops->tx)
+        return NULL;
+    rf = bt_rfcomm_create(0, ops);
+    if (rf)
+        rf->allowed_dlci = (uint8_t)(channel << 1);
     return rf;
 }
 

@@ -1,0 +1,33 @@
+BMW CIC MMI - USB DIAGNOSZTIKA 1.0 / 1. FAZIS
+
+Ez NEM Android Auto vagy CarPlay telepito.
+A CIC jelenlegi szoftveret, a meglévo AA telepitest es a firmware-t nem modositja.
+A program csak a kesztyutartoban levo USB pendrive-ra ir.
+
+1. Hasznalj kulon FAT32 pendrive-ot, legalabb 128 MB szabad hellyel.
+2. A ZIP tartalmat kozvetlenul a gyokerbe bontsd ki.
+   A copie_scr.sh es a CICDIAG mappa a gyokerben legyen.
+   Ne keverd a regi AA telepitovel, ne masolj AAP vagy AAHU file-okat a stickre.
+3. Allo autoban, stabil tapellatasnal, a CIC inditasi allapotaban
+   dugd a kesztyutarto USB portjaba, ugy, ahogy a mar mukodo AA telepitot.
+   Ha nem fut le, inditsd ujra manualisan a CIC-et bedugott pendrive mellett.
+   A script maga nem indit ujra semmit.
+4. Varj legalabb 60 masodpercet. Nincs elvart kepernyofelirat.
+5. A PC-n ellenorizd: CICDIAG/DONE.TXT es CICDIAG/RESULT-1/REPORT.TXT.
+   DONE.TXT csak teljes masolasi futas utan keletkezik; reszleges
+   eredmeny is hasznos, ha a REPORT.TXT elkeszult.
+6. Tomoritsd ZIP-be a CICDIAG mappat es kuldd vissza privat chatben.
+   A FILES mappaban csak a felsorolt rendszerkonyvtarak es AA binarisok
+   masolatai vannak, nem masolunk certifikatot, kulcsot, VIN-t,
+   navigacios adatot vagy felhasznaloi naplokat.
+   A rendszerkonyvtarakat ne tedd nyilvanos repositoryba.
+
+A DONE.TXT megakadalyozza az ismetelt futast. Uj teszthez masik ures
+pendrive/ujra kibontott csomag ajanlott. A lemezrol semmit nem torlunk.
+Ha nincs REPORT.TXT, az USB inditasi mechanizmus nem futott le, vagy
+a pendrive nem irhato. A pontos okot nem lehet ennyibol megallapitani.
+
+Masodik fazis: a visszakapott libc.so.2 importtablat offline ellenorizzuk,
+majd kulon jovahagyott SH4 ABI tesztet adunk. Ez az elso fazis nem futtatja
+az experimental cic-probe binarist. Ez szandekos: meg nincs igazolt
+target ABI. Nem kell FTP, SSH, Telnet vagy telepitett QNX SDK.

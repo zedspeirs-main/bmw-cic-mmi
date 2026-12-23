@@ -5,7 +5,9 @@
 #ifndef AAP_PATHS_H
 #define AAP_PATHS_H
 #define AAP_VERSION   "1.1.2"
+#ifndef AAP_DIR
 #define AAP_DIR       "/mnt/hbdebug/aap"            /* HDD: binaries + certificate (installer) */
+#endif
 #define AAP_LOGS_ON   AAP_DIR "/logs.on"            /* exists = logging enabled */
 #define AAP_LOGDIR    AAP_DIR "/logs"               /* log files (only when enabled) */
 #define AAP_ZOOM_ON   AAP_DIR "/zoom.on"            /* screen mode Left (old Fullscreen, Zoom Mode button) */
@@ -24,7 +26,9 @@
 #define AAP_DSP_IMG   AAP_DIR "/dvd_dm642_aa.bin"   /* DSP image patched at install from the car's own copy */
 #define AAP_DSP_ORIG  "/mnt/EFS_RO/DSP/DM642/dvd_dm642.bin"
 #define AAP_STOP      "/dev/shmem/aap.stop"         /* RAM: asks cicaalive to stop */
+#ifndef AAP_SEED
 #define AAP_SEED      "/dev/shmem/aap.seed"         /* RAM: entropy chaining (CIC has no /dev/random) */
+#endif
 /* Optional read-only overrides (never created by the plugin): */
 #define AAP_LANG_HU_ON AAP_DIR "/language.hu" /* exists = force Hungarian plugin text */
 #define AAP_KEYMAP    AAP_DIR "/keymap.txt"         /* lines "cic_key android_key" */

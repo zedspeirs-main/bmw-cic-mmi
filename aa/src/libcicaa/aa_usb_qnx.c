@@ -13,6 +13,8 @@
 #include <sys/usbdi.h>
 #include "aa_core.h"
 #include "aa_usb.h"
+#include "aa_usb_rx.h"
+#include "aa_connection_policy.h"
 
 #define GOOGLE_VID 0x18d1
 #define AOA_PID_ACC 0x2d00
@@ -21,7 +23,7 @@
 
 #define MAXDEV 32
 static usbd_device_instance_t g_inst[MAXDEV];
-static int g_ninst;
+static int g_ninst, g_inventory_overflow;
 static int g_gen;  /* bumps on every insertion/removal */
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 static aa_log_fn LG;
@@ -30,7 +32,16 @@ static void ins(struct usbd_connection *c, usbd_device_instance_t *in)
 {
     (void)c;
     pthread_mutex_lock(&g_mx);
-    if (g_ninst < MAXDEV) g_inst[g_ninst++] = *in;
+    /* Duplicate callbacks for one interface must not exhaust the table. */
+    { int i;
+      for(i=0;i<g_ninst;i++)
+          if(g_inst[i].path==in->path&&g_inst[i].devno==in->devno&&
+             g_inst[i].iface==in->iface&&g_inst[i].config==in->config&&
+             g_inst[i].alternate==in->alternate)break;
+      if(i<g_ninst)g_inst[i]=*in;
+      else if(g_ninst<MAXDEV)g_inst[g_ninst++]=*in;
+      else g_inventory_overflow=1;
+    }
     ++g_gen;
     pthread_mutex_unlock(&g_mx);
     if (LG) LG("USB INSERT path=%d devno=%d vid=%04x pid=%04x class=%02x/%02x/%02x cfg=%d if=%d",
@@ -67,7 +78,11 @@ static int ctl(struct usbd_device *dev, struct usbd_pipe *p, int dir_in, int req
     _uint32 st = 0, got = 0;
     int rc;
     (void)dev;
-    if (!u || (len && !b)) return -100;
+    if (!u || (len && !b)) {
+        if (b) usbd_free(b);
+        if (u) usbd_free_urb(u);
+        return -100;
+    }
     if (!dir_in && len) memcpy(b, data, len);
     usbd_setup_vendor(u, dir_in ? URB_DIR_IN : URB_DIR_OUT, req, USB_TYPE_VENDOR | USB_RECIPIENT_DEVICE,
                       val, idx, b, len);
@@ -104,7 +119,7 @@ static int find_inst(int vid_acc_only, usbd_device_instance_t *out)
             if (v == GOOGLE_VID && (p == AOA_PID_ACC || p == AOA_PID_ACC_ADB) && d->iface == 0) { *out = *d; found = 1; }
         } else {
             /* phone candidates: not Apple, not hub/mass storage/HID/audio; MTP/PTP(6), vendor(ff), misc(0) */
-            if (v != APPLE_VID && c != 0x09 && c != 0x08 && c != 0x03 && c != 0x01 &&
+            if (v != 0x0bda && v != 0x2357 && v != APPLE_VID && c != 0x09 && c != 0x08 && c != 0x03 && c != 0x01 &&
                 (c == 0x06 || c == 0xff || c == 0x00 || c == 0xef) && d->iface == 0) { *out = *d; found = 1; }
         }
     }
@@ -171,7 +186,8 @@ typedef struct { pthread_mutex_t m; pthread_cond_t c; volatile int done; } xw_t;
 static xw_t g_wout = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0};
 static xw_t g_win = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0};
 static int g_in_pending = 0;
-static unsigned g_rem_off, g_rem_len;
+static struct aa_usb_rx g_rx;
+#define AA_USB_RX_CAP 16384u
 
 static void xfer_cb(struct usbd_urb *u, struct usbd_pipe *p, void *h)
 {
@@ -203,7 +219,7 @@ static int t_send(void *ctx, const unsigned char *b, int n)
     _uint32 st = 0, got = 0;
     int rc;
     (void)ctx;
-    if (n > 16384 + 64) return -1;
+    if (!b || n <= 0 || n > 16384 + 64) return -1;
     memcpy(g_bout, b, n);
     g_wout.done = 0;
     usbd_setup_bulk(g_urb_out, URB_DIR_OUT, g_bout, n);
@@ -224,11 +240,9 @@ static int t_recv(void *ctx, unsigned char *b, int n, int timeout_ms)
     _uint32 st = 0, got = 0;
     int rc;
     (void)ctx;
-    if (g_rem_len) {   /* leftover from a previous completion larger than caller's room */
-        int k = (int)g_rem_len < n ? (int)g_rem_len : n;
-        memcpy(b, g_bin + g_rem_off, k); g_rem_off += k; g_rem_len -= k;
-        return k;
-    }
+    if (!b || n <= 0 || timeout_ms < 0) return -1;
+    if (g_rx.len) /* leftover from this session's previous URB */
+        return aa_usb_rx_take(&g_rx,g_bin,AA_USB_RX_CAP,b,n);
     if (!g_in_pending) {
         g_win.done = 0;
         usbd_setup_bulk(g_urb_in, URB_DIR_IN | URB_SHORT_XFER_OK, g_bin, 16384);
@@ -240,31 +254,59 @@ static int t_recv(void *ctx, unsigned char *b, int n, int timeout_ms)
     g_in_pending = 0;
     usbd_urb_status(g_urb_in, &st, &got);
     if ((st & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP) { LG("USB bulk in st=0x%08x", (unsigned)st); return -1; }
-    if ((int)got > n) { g_rem_off = n; g_rem_len = got - n; got = n; }
-    memcpy(b, g_bin, got);
-    return (int)got;
+    if (got > AA_USB_RX_CAP) { LG("USB bulk in invalid length=%u", (unsigned)got); return -1; }
+    return aa_usb_rx_complete(&g_rx,g_bin,AA_USB_RX_CAP,(unsigned)got,b,n);
 }
 
-int aa_usb_open(aa_log_fn lg, aa_status_fn st, int wait_s, aa_transport_t *t)
+static int inventory_connect(aa_log_fn lg)
 {
-    usbd_funcs_t funcs = {_USBDI_NFUNCS, ins, rem, 0};
-    usbd_device_ident_t any = {USBD_CONNECT_WILDCARD, USBD_CONNECT_WILDCARD, USBD_CONNECT_WILDCARD,
+    static usbd_funcs_t funcs = {_USBDI_NFUNCS, ins, rem, 0};
+    static usbd_device_ident_t any = {USBD_CONNECT_WILDCARD, USBD_CONNECT_WILDCARD, USBD_CONNECT_WILDCARD,
                                USBD_CONNECT_WILDCARD, USBD_CONNECT_WILDCARD};
     usbd_connect_parm_t cp;
+#ifndef CICAA_SDK_FREE
     usbd_hcd_info_t hi;
-    usbd_device_instance_t in;
-    int rc, s, switched = 0;
+#endif
+    int rc;
+    if(g_conn)return -1;
+    pthread_mutex_lock(&g_mx);g_ninst=g_inventory_overflow=0;pthread_mutex_unlock(&g_mx);
     LG = lg;
+    aa_usb_rx_reset(&g_rx);
     memset(&cp, 0, sizeof cp);
     cp.vusb = USB_VERSION; cp.vusbd = USBD_VERSION;
     cp.ident = &any; cp.funcs = &funcs; cp.connect_wait = USBD_CONNECT_WAIT;
     rc = usbd_connect(&cp, &g_conn);
     lg("USB usbd_connect rc=%d (%s)", rc, rc ? strerror(rc) : "ok");
     if (rc) return -1;
+#ifndef CICAA_SDK_FREE
     memset(&hi, 0, sizeof hi);
     if (usbd_hcd_info(g_conn, &hi) == 0)
         lg("USB hcd ctrl=%.8s caps=0x%x ndev=%d", hi.controller, (unsigned)hi.capabilities, hi.ndev);
+#endif
     sleep(1);   /* let existing devices be reported (1 s is enough; was 2) */
+    return 0;
+}
+#ifdef CICAA_EXPERIMENTAL_RADIO
+int aa_usb_inventory_begin(aa_log_fn lg){return inventory_connect(lg);}
+int aa_usb_inventory_snapshot(void)
+{
+    int i,devices=0;
+    pthread_mutex_lock(&g_mx);
+    if(!g_conn||g_inventory_overflow)devices=AA_DEVICE_UNKNOWN;
+    else for(i=0;i<g_ninst;i++){
+        usbd_device_instance_t *d=&g_inst[i];
+        if(aa_is_radio(d->ident.vendor,d->ident.device))devices|=AA_DEVICE_RADIO;
+        else if(aa_phone_hint(d->ident.vendor,d->ident.device,d->ident.dclass,d->iface))devices|=AA_DEVICE_PHONE;
+    }
+    pthread_mutex_unlock(&g_mx);
+    return devices;
+}
+#endif
+int aa_usb_open(aa_log_fn lg, aa_status_fn st, int wait_s, aa_transport_t *t)
+{
+    usbd_device_instance_t in;
+    int rc,s,switched=0;
+    if(inventory_connect(lg))return -1;
     for (s = 0; s < wait_s; ++s) {
         if (find_inst(1, &in)) {
             if (!switched) {
@@ -318,4 +360,5 @@ void aa_usb_close(void)
     if (g_conn) usbd_disconnect(g_conn);
     g_conn = 0;
     g_ninst = 0;
+    aa_usb_rx_reset(&g_rx);
 }

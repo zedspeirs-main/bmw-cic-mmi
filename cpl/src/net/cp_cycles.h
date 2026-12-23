@@ -142,7 +142,7 @@ static inline uint64_t cp_cycles_mono_ns(void)
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
 }
 
-#if defined(__QNX__) && defined(__SH4__)
+#if defined(__QNX__) && defined(__SH4__) && !defined(CIC_SDK_FREE_USB)
 #include <sys/syspage.h>
 
 #define CP_CYCLES_TMU_PAGE 0x7bff8000u     /* __SH_VM_TIMERPAGE_ADDR: TOCR's page, 0xffd80000 */

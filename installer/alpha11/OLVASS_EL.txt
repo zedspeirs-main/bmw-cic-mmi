@@ -1,0 +1,15 @@
+BMW CIC MMI 0.1.1-alpha - frissites a 0.1.0-alpha verziorol
+A 0.1.0-alpha tenyleges jarmutesztjen a magyar menu, USB AA, hang es appok mukodtek.
+A 0.1.1 javitja a sorba allitott, de nem teljesult kijelzoinditas korlatozott
+ujraprobalkozasat. A PDC/tolatas automatikus visszateres meg nincs igazolva.
+Nem irja felul idozitovel a gyari tolatasi feluletet.
+Az eredeti AA backend, DSP, kulcsok es beallitasok valtozatlanok.
+A ZIP-et a pendrive gyokerebe bontsd ki. Az elozo CICMMI/BACKUP mappat ne torold.
+MMIMODE.TXT alapertelmezesben INSTALL; az ellenorzes a telepites resze.
+Allo auto, stabil tapellatas es fuggetlen helyreallitasi lehetoseg szukseges.
+A telepites utan CICBOOT.TXT: INSTALL_RESULT=PASS, FLASH_READONLY=PASS, WRAPPER_EXIT=0.
+Csak ekkor tavolitsd el a pendrive-ot es inditsd ujra a CIC-et.
+ROLLBACK mod a CICMMI11/BACKUP mappabol a mukodo 0.1.0-alpha verziot allitja vissza.
+LOGS mod csak a kijelzo/fokusz esemenyeket olvassa ki a CICBOOT.TXT fajlba, ha
+a Naplozas be van kapcsolva a menuben. GPS-adatokat es telefonos naplokat nem exportal.
+A 0.1.1 meg nem futott valodi fejegysegen; statikus es host tesztelt kiadas.

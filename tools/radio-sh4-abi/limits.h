@@ -1,0 +1,19 @@
+#ifndef CIC_RADIO_LIMITS_H
+#define CIC_RADIO_LIMITS_H
+#define CHAR_BIT __CHAR_BIT__
+#define CHAR_MAX __SCHAR_MAX__
+#define CHAR_MIN (-CHAR_MAX-1)
+#define UCHAR_MAX (2U*__SCHAR_MAX__+1U)
+#define SHRT_MAX __SHRT_MAX__
+#define SHRT_MIN (-SHRT_MAX-1)
+#define USHRT_MAX (2U*SHRT_MAX+1U)
+#define INT_MAX __INT_MAX__
+#define INT_MIN (-INT_MAX-1)
+#define UINT_MAX (2U*INT_MAX+1U)
+#define LONG_MAX __LONG_MAX__
+#define LONG_MIN (-LONG_MAX-1L)
+#define ULONG_MAX (2UL*LONG_MAX+1UL)
+#define LLONG_MAX __LONG_LONG_MAX__
+#define LLONG_MIN (-LLONG_MAX-1LL)
+#define ULLONG_MAX (2ULL*LLONG_MAX+1ULL)
+#endif
