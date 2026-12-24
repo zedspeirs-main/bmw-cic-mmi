@@ -242,3 +242,27 @@ Noncommercial 1.0.0, `src/dsp/LICENSE.md`). The third-party components are in `.
   pairing (`src/airplay/ap_pairing.c`, `ap_crypto.c`), the timing channel (`ap_ntp.c`), the audio streams
   (`ap_audio.c`), the receiver identity (`ap_identity.c`) and the local MFi authentication (`src/mfi/mfi_local.c`)
   follow its implementation.
+
+### Shared projection evidence (development API)
+
+The optional native exports `cicaa_session_evidence()` and
+`cicplay_session_evidence()` return a versioned unsigned 32-bit snapshot
+(`shared/projection_evidence.h`): platform, selected transport and session
+phase. An absent export is unknown, not evidence for the other platform.
+The AA source reports matched protocol version, encrypted service discovery,
+video start and accepted video messages; CarPlay reports pair-verify,
+RECORD, accepted screen configuration and received main-screen frames.
+The screen/video phases are milestones, not proof of currently visible
+pixels. Native overlays, audio ownership and display focus are distinct.
+AA's optional TLS certificate verification is not a device identity guarantee.
+
+The shared selector returns no platform until protocol evidence exists,
+and explicitly returns conflict if both backends report protocol evidence.
+This selector is not a new HMI dispatcher or mutual exclusion mechanism;
+the existing leases and route checks remain required. Do not start a second
+backend to manufacture evidence while another owns the radio. A selected
+transport during WAITING is not a connected phone. Closing/disconnected
+sessions are not eligible. Older installed binaries without the optional
+exports are unchanged; in particular this source change is not a rebuilt
+0.2.14 AA release. Host contract test:
+`sh cpl/tests/run_projection_evidence_tests.sh`.

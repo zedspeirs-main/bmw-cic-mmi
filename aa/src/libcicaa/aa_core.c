@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <time.h>
+#include <pthread.h>
 #include "aa_core.h"
 #include "aa_video.h"
 #include "aap_paths.h"
@@ -215,7 +216,6 @@ extern int cicaa_entropy(void *d, unsigned char *o, size_t n, size_t *olen);
  * Only the AA session thread writes to TLS: plugin calls enqueue, the main
  * loop drains every <=100 ms. kind 1 = key (value 1 down / 0 up),
  * kind 2 = relative (rotary, value = signed steps). */
-#include <pthread.h>
 static pthread_mutex_t g_inmu = PTHREAD_MUTEX_INITIALIZER;
 static struct { int kind, code, val; } g_inq[32];
 static unsigned g_inw, g_inr;
@@ -617,6 +617,31 @@ static int dispatch(aa_t *a, int *stage, char *summary, size_t sn)
     return 0;
 }
 
+/* One lock protects the complete versioned snapshot, independently of
+ * the legacy input/focus state. No I/O while holding it. */
+static pthread_mutex_t g_evidence_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_evidence = MMI_EVIDENCE(MMI_AA, MMI_UNKNOWN, MMI_IDLE);
+void aa_projection_evidence_set(int transport, int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    g_evidence = MMI_EVIDENCE(MMI_AA, transport, phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+static void aa_projection_phase_set(int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    g_evidence = MMI_EVIDENCE(MMI_AA, MMI_TRANSPORT(g_evidence), phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+unsigned cicaa_session_evidence(void)
+{
+    unsigned v;
+    pthread_mutex_lock(&g_evidence_lock);
+    v = g_evidence;
+    pthread_mutex_unlock(&g_evidence_lock);
+    return v;
+}
+
 int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_fn st,
                char *summary, size_t sn)
 {
@@ -631,6 +656,7 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
     int stage = 0, rc, i, idle = 0;
     char e[100];
 
+    aa_projection_phase_set(MMI_LINK);
     memset(a, 0, sizeof *a);
     audio_reset();
     a->t = t; a->lg = lg; a->vfd = -1; a->cfd = -1;
@@ -653,6 +679,7 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
         snprintf(summary, sn, "version %d.%d %s", maj, min, stt == 0 ? "OK" : "MISMATCH");
         if (stt != 0) goto out;
         stage = 1;
+        aa_projection_phase_set(mmi_aa_phase(stage));
     } else { lg("AA unexpected message instead of version"); goto out; }
 
     /* 2. TLS (head unit = client) */
@@ -704,6 +731,7 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
     lg("AA TLS_OK %s %s verify=0x%x", mbedtls_ssl_get_version(&ssl), mbedtls_ssl_get_ciphersuite(&ssl),
        (unsigned)mbedtls_ssl_get_verify_result(&ssl));
     stage = 2;
+    aa_projection_phase_set(mmi_aa_phase(stage));
     snprintf(summary, sn, "TLS OK %s", mbedtls_ssl_get_ciphersuite(&ssl));
 
     /* 3. AUTH_COMPLETE in clear; afterwards everything is encrypted */
@@ -711,6 +739,7 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
     if (send_msg(a, CH_CONTROL, 0, M_AUTH, body, 2)) goto out;
     lg("AA tx AUTH_COMPLETE");
     stage = 3;
+    aa_projection_phase_set(mmi_aa_phase(stage));
     a->ssl = &ssl;
     a->enc = 1;
 #ifdef CICAA_HOST_TEST
@@ -739,7 +768,11 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
         if (r == 0) { ++idle; continue; }
         if (r < 0) { lg("AA session read rc=%d", r); break; }
         idle = 0;
-        if (dispatch(a, &stage, summary, sn)) break;
+        {
+            int previous = stage;
+            if (dispatch(a, &stage, summary, sn)) break;
+            if (stage != previous) aa_projection_phase_set(mmi_aa_phase(stage));
+        }
         if (stage >= 7 && a->vframes % 60 == 0) {
             char m[96];
             snprintf(m, sizeof m, "AA: video %lu frames %lu KB", a->vframes, a->vbytes / 1024);
@@ -747,6 +780,7 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
         }
     }
 out:
+    aa_projection_phase_set(MMI_CLOSING);
 #ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_lock(&g_inmu);g_inr=g_inw;pthread_mutex_unlock(&g_inmu);
 #endif

@@ -103,6 +103,7 @@ static void worker_done(void)
     pthread_mutex_lock(&g_start_lock);
     g_radio_selected=g_radio_cancel=g_radio_pending=0;
 #endif
+    aa_projection_evidence_set(MMI_UNKNOWN, MMI_IDLE);
     g_busy=0;
 #ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_unlock(&g_start_lock);
@@ -243,6 +244,7 @@ static void *worker(void *arg)
         enum aa_wl_error err=AA_WL_CONFIG;
         struct aa_radio_launch child;
         int endpoints[3],started=0;
+        aa_projection_evidence_set(MMI_WIFI, MMI_WAITING);
         child.pid=-1;child.watchdog=-1;child.failure_stage=0;child.failure_errno=0;
         if(radio->provider){
             radio_trace(RADIO_TRACE_H,0,0);radio_trace(RADIO_TRACE_S,0,0);radio_trace(RADIO_TRACE_P,0,0);
@@ -288,6 +290,7 @@ launch_done:
     }else
 #endif
     {
+    aa_projection_evidence_set(MMI_USB, MMI_WAITING);
     st("Waiting for phone on USB...");
     /* 30 s instead of 120 s: a Connect without phone used to stay armed for two minutes
        and then connected by surprise when the phone was plugged in later. */
@@ -339,6 +342,7 @@ static int start_worker(void *arg)
 #ifdef CICAA_EXPERIMENTAL_RADIO
     g_radio_selected=g_radio_pending=arg!=0;g_radio_cancel=0;g_auto_handoff=0;
 #endif
+    aa_projection_evidence_set(MMI_UNKNOWN, MMI_WAITING);
     g_busy = 1;
     g_result[0] = 0;
     snprintf(g_status, sizeof g_status, "starting...");
@@ -349,6 +353,7 @@ static int start_worker(void *arg)
     if(!rc)rc=pthread_create(&t,&a,worker,arg);
     if(attr_ok)pthread_attr_destroy(&a);
     if(rc) {
+        aa_projection_evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
 #ifdef CICAA_EXPERIMENTAL_RADIO
         g_radio_selected=g_radio_pending=g_radio_cancel=0;

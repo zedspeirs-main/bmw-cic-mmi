@@ -61,6 +61,7 @@
 #include "cpl_messages.h"
 #include "cpl_paths.h"
 #include "cpl_radio_lease.h"
+#include "../../../shared/projection_evidence.h"
 #include "cpl_auto_policy.h"
 #include "cpl_wireless_preference.h"
 #include "dsp_hooks.h"
@@ -85,6 +86,41 @@
 #define TAG "cicplay"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Separate short-lived lock: callbacks and HMI can read this even
+ * while the session worker is waiting on the network or closing media. */
+static pthread_mutex_t g_evidence_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_evidence = MMI_EVIDENCE(MMI_CP, MMI_UNKNOWN, MMI_IDLE);
+static void evidence_set(int transport, int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    g_evidence = MMI_EVIDENCE(MMI_CP, transport, phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+static void evidence_phase(int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    if (MMI_PHASE(g_evidence) != MMI_IDLE &&
+        MMI_PHASE(g_evidence) != MMI_CLOSING)
+        g_evidence = MMI_EVIDENCE(MMI_CP, MMI_TRANSPORT(g_evidence), phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+static void evidence_video(int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    if (MMI_PHASE(g_evidence) >= MMI_SESSION &&
+        MMI_PHASE(g_evidence) < (unsigned)phase)
+        g_evidence = MMI_EVIDENCE(MMI_CP, MMI_TRANSPORT(g_evidence), phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+unsigned cicplay_session_evidence(void)
+{
+    unsigned v;
+    pthread_mutex_lock(&g_evidence_lock);
+    v = g_evidence;
+    pthread_mutex_unlock(&g_evidence_lock);
+    return v;
+}
+
 static char g_status[128] = "not started";
 static char g_result[192] = "";
 static volatile int g_busy = 0;
@@ -473,8 +509,10 @@ static void on_video_config(void *user, int stream_type, enum airplay_video_code
     s->video_cfg_len = len;
     int rc = s->video && !g_mirror_live ? video_configure(s->video, VIDEO_H264, record, len) : 0;
     pthread_mutex_unlock(&g_video_lock);
-    if (rc == 0)
+    if (rc == 0) {
         g_video_ready = 1;
+        evidence_video(MMI_SCREEN_READY);
+    }
 }
 
 /* Main screen receive thread scheduling, applied before each frame. At flat priority 11, decrypting heavy
@@ -560,6 +598,7 @@ static void on_video_frame(void *user, int stream_type, const uint8_t *data, siz
     if (s->video && !g_mirror_live)   /* under the lock: on_mirror_stream switches the owner under it */
         video_frame_length4(s->video, data, len);
     pthread_mutex_unlock(&g_video_lock);
+    if (data && len) evidence_video(MMI_VIDEO);
 }
 
 /* ---------------- screen mirroring callbacks (ap_mirror.h; mirror.on) ---------------- */
@@ -1091,6 +1130,15 @@ static void on_session_state(void *user, enum airplay_state state)
                                         CPL_MSG_STATE_RUNNING, CPL_MSG_STATE_DISCONNECTED};
     (void)user;
     g_state = state;
+    switch (state) {
+    case AIRPLAY_STATE_CONNECTED: evidence_phase(MMI_LINK); break;
+    case AIRPLAY_STATE_VERIFIED:
+    case AIRPLAY_STATE_SETUP: evidence_phase(MMI_PROTOCOL); break;
+    case AIRPLAY_STATE_ACTIVE: evidence_phase(MMI_SESSION); break;
+    case AIRPLAY_STATE_LISTENING:
+    case AIRPLAY_STATE_DISCONNECTED: evidence_phase(MMI_WAITING); break;
+    default: break;
+    }
     if (state != AIRPLAY_STATE_LISTENING) {
         g_start_sent_ms = 0;   /* the phone came: no connect timeout while it stays */
         g_phone_came = 1;
@@ -1575,6 +1623,7 @@ static void *worker(void *arg)
         snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
         status(CPL_MSG_AUTO_TARGET_GONE);
         cpl_radio_lease_release(&radio_lease);
+        evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
         return NULL;
     }
@@ -1707,6 +1756,7 @@ static void *worker(void *arg)
          !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400));
     pthread_mutex_lock(&g_lock);
     g_wireless_mode = wireless;
+    evidence_set(wireless ? MMI_WIFI : MMI_USB, MMI_WAITING);
     g_bt_peer[0] = '\0';
     pthread_mutex_unlock(&g_lock);
     g_bt_drop_req = 0;
@@ -2021,6 +2071,7 @@ static void *worker(void *arg)
     }
 
 stop:
+    evidence_phase(MMI_CLOSING);
     if (input_running)
         input_stop(input_tid);
     il_end(il_now_us());
@@ -2069,6 +2120,7 @@ stop:
         airplay_stop(airplay);
     }
 out:
+    evidence_phase(MMI_CLOSING);
     /* After airplay_stop: no callback can reach the voice streams any more. */
     voice_stop();
     g_voice_conn = 0;
@@ -2096,6 +2148,7 @@ out:
     cpl_radio_lease_release(&radio_lease);
     LOGI(TAG, "RESULT %s", g_result);
     status(CPL_MSG_SESSION_ENDED);
+    evidence_set(MMI_UNKNOWN, MMI_IDLE);
     g_busy = 0;
     return NULL;
 }
@@ -2129,6 +2182,7 @@ static int cicplay_start_mode(int target)
     }
     start->lease = lease;
     start->target = target;
+    evidence_set(MMI_UNKNOWN, MMI_WAITING);
     g_busy = 1;
     g_stop = 0;
     g_closed = 0;
@@ -2144,6 +2198,7 @@ static int cicplay_start_mode(int target)
     if (err) {
         free(start);
         cpl_radio_lease_release(&lease);
+        evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
         snprintf(g_status, sizeof(g_status), "error creating thread");
     }
