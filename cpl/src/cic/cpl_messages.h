@@ -85,6 +85,7 @@
 #define CPL_MSG_LIVE_ENDED "Video helper ended"
 #define CPL_MSG_LIVE_OTHER "Video in use"
 #define CPL_MSG_LAYER_BUSY "Video layer busy"
+#define CPL_MSG_RADIO_BUSY "Projection radio busy or unavailable"
 #define CPL_MSG_PIC_LIB_OLD "Unsupported Install"
 #define CPL_MSG_PIC_NO_ROUTE "No picture: no DSP route"
 #define CPL_MSG_PIC_NO_LAYERMGR "No picture: no layer manager"

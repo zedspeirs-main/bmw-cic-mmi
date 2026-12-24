@@ -78,6 +78,25 @@ If your HmiMain or DSP image is not listed:
 
 ## Wireless
 
+### Shared radio with Android Auto (development)
+
+When the Android Auto 0.2.x radio directory is installed, the updated CarPlay
+worker must hold both byte-range locks in
+`/mnt/hbdebug/aap/radio/owner.lock` before USB probing or media initialization.
+It releases its lease after session cleanup. An active Android Auto supervisor,
+provider or pairing process causes CarPlay to decline the connection rather
+than take the adapter. The lock file is never removed. When the Android Auto
+radio directory is absent, standalone CarPlay behavior is unchanged.
+
+This is a cooperative exclusion guard, not automatic AA/CarPlay preference or
+handoff. In dual-plugin experiments keep only the preferred plugin's automatic
+start enabled and disconnect it before trying the other. It does not guard old
+non-cooperating builds, every display/audio route, or simultaneous installation.
+Do not install while a projection session is running. Target QNX validation and
+an iPhone end-to-end session remain required. Host test:
+`sh cpl/tests/run_cpl_radio_lease_tests.sh`.
+
+
 Wireless CarPlay needs a USB Wi-Fi + Bluetooth dongle with the Realtek **RTL8821CU** chip. Tested: TP-Link Archer
 T2UB Nano. Other RTL8821CU Wi-Fi + Bluetooth dongles should work but are untested. Dongles with other Realtek chips
 (RTL8811CU, RTL8812BU, RTL8188 and so on) are not supported.

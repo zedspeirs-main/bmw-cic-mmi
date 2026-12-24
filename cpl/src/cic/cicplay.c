@@ -60,6 +60,7 @@
 #include "cp_mfi.h"
 #include "cpl_messages.h"
 #include "cpl_paths.h"
+#include "cpl_radio_lease.h"
 #include "dsp_hooks.h"
 #include "file_writer.h"
 #include "input_latency.h"
@@ -1521,6 +1522,7 @@ static void *worker(void *arg)
     struct cp_wireless *wireless_ctx = NULL;
     struct iap2_client *iap2 = NULL;
     int usb_open = 0, input_running = 0, wireless = 0;
+    int radio_lease = -1;
     pthread_t input_tid;
     sigset_t set;
     (void)arg;
@@ -1552,6 +1554,15 @@ static void *worker(void *arg)
          * it runs at the priority of the HMI thread that called cicplay_start. */
         LOGI(TAG, "worker priority %d (policy %d), inherited by the receive threads", sp.sched_priority,
              policy);
+    }
+    /* AA's supervisor/provider own bytes 0 and 1 while starting, pairing or
+     * running. Take both before any USB probe or media/voice setup. Hold for
+     * wired sessions too: the two projection stacks must not compete. */
+    if (cpl_radio_lease_acquire(CPL_AA_RADIO_DIR, &radio_lease) == CPL_RADIO_LEASE_REFUSED) {
+        snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_RADIO_BUSY);
+        status(CPL_MSG_RADIO_BUSY);
+        g_busy = 0;
+        return NULL;
     }
     cp_net_quick_ack = access(CPL_DELACK_ON, F_OK) == 0   ? CP_NET_ACK_LWIP
                        : access(CPL_ACKALL_ON, F_OK) == 0 ? CP_NET_ACK_EACH
@@ -2047,6 +2058,7 @@ out:
     g_state = AIRPLAY_STATE_LISTENING;
     if (!g_result[0])
         snprintf(g_result, sizeof(g_result), "%s", g_stop ? CPL_MSG_RESULT_STOPPED : CPL_MSG_RESULT_ENDED);
+    cpl_radio_lease_release(&radio_lease);
     LOGI(TAG, "RESULT %s", g_result);
     status(CPL_MSG_SESSION_ENDED);
     g_busy = 0;
