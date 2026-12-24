@@ -11,6 +11,7 @@
 #include "cpl_messages.h"
 #include "cpl_i18n.h"
 #include "cpl_auto_policy.h"
+#include "../../../shared/projection_status.h"
 #include "cpl_auto_retry.h"
 #ifndef CPL_HMI_HOST_TEST
 #include "cpl_paths.h"
@@ -101,6 +102,7 @@ int cicplay_start(void);
 int cicplay_start_auto(int);
 int cicplay_auto_target(void);
 int cicplay_busy(void);
+unsigned cicplay_session_evidence(void);
 int cicplay_video_ready(void);
 const char* cicplay_status(void);
 const char* cicplay_result(void);
@@ -296,6 +298,7 @@ typedef const char* (*fn_str)(void);
 typedef int (*fn_input)(int, int, int);
 typedef int (*fn_location)(const struct cpl_location*);
 static fn_int g_cp_start = 0, g_cp_busy = 0, g_cp_video = 0;
+static unsigned (*g_cp_evidence)(void) = 0;
 static fn_str g_cp_status = 0, g_cp_result = 0;
 static fn_input g_cp_input = 0;
 static fn_location g_cp_location = 0;
@@ -356,6 +359,7 @@ static int load_lib(void* app) {
             else {
                 fn_int start = (fn_int)dlsym(h, "cicplay_start");
                 g_cp_busy = (fn_int)dlsym(h, "cicplay_busy");
+                g_cp_evidence = (unsigned (*)(void))dlsym(h, "cicplay_session_evidence");
                 g_cp_video = (fn_int)dlsym(h, "cicplay_video_ready");
                 g_cp_status = (fn_str)dlsym(h, "cicplay_status");
                 g_cp_result = (fn_str)dlsym(h, "cicplay_result");
@@ -425,6 +429,7 @@ static int load_lib(void* app) {
 static void hmi_bind_cicplay() {
     g_cp_start = &cicplay_start;
     g_cp_busy = &cicplay_busy;
+    g_cp_evidence = &cicplay_session_evidence;
     g_cp_video = &cicplay_video_ready;
     g_cp_status = &cicplay_status;
     g_cp_result = &cicplay_result;
@@ -2480,7 +2485,9 @@ static void* cp_poll_thread(void*) {
      * Do not change the AuxIn source, reboot the DSP or probe its audio
      * decoder merely because a radio dongle was attached. */
     while (app && g_app && g_cp_busy()) {
-        status_show(app, snap(g_cp_status(), st, sizeof st));
+        const char* compact = (!g_logs && g_cp_evidence && (g_lang==CPL_LANG_HU || g_lang==CPL_LANG_EN))
+            ? mmi_status_short(g_cp_evidence(), MMI_CP, g_lang==CPL_LANG_HU) : 0;
+        status_show(app, compact ? compact : snap(g_cp_status(), st, sizeof st));
         if (!media_started && cpl_auto_media_ready(g_ao_wait_media, g_cp_video())) {
             media_started = 1;
             g_ao_wait_media = 0;

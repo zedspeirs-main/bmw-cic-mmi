@@ -62,6 +62,7 @@
 #include "cpl_paths.h"
 #include "cpl_radio_lease.h"
 #include "../../../shared/projection_evidence.h"
+#include "../../../shared/projection_claim.h"
 #include "cpl_auto_policy.h"
 #include "cpl_wireless_preference.h"
 #include "dsp_hooks.h"
@@ -1571,7 +1572,7 @@ int cicplay_auto_target(void)
                            cp_rtl_qnx_present(),
                            cpl_wireless_preference(CPL_AA_RADIO_DIR, CPL_STATE_DIR));
 }
-struct cpl_start_args { int lease, target; };
+struct cpl_start_args { int lease, target, projection_claim; };
 static void *worker(void *arg)
 {
     struct session s;
@@ -1583,6 +1584,7 @@ static void *worker(void *arg)
     int usb_open = 0, input_running = 0, wireless = 0;
     struct cpl_start_args start = *(struct cpl_start_args *)arg;
     int radio_lease = start.lease;
+    int projection_claim = start.projection_claim;
     pthread_t input_tid;
     sigset_t set;
     free(arg);
@@ -1623,6 +1625,7 @@ static void *worker(void *arg)
         snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
         status(CPL_MSG_AUTO_TARGET_GONE);
         cpl_radio_lease_release(&radio_lease);
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
         evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
         return NULL;
@@ -2146,6 +2149,8 @@ out:
     if (!g_result[0])
         snprintf(g_result, sizeof(g_result), "%s", g_stop ? CPL_MSG_RESULT_STOPPED : CPL_MSG_RESULT_ENDED);
     cpl_radio_lease_release(&radio_lease);
+    if(mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim)!=MMI_CLAIM_OK)
+        snprintf(g_result,sizeof g_result,"Projection cleanup uncertain; restart required");
     LOGI(TAG, "RESULT %s", g_result);
     status(CPL_MSG_SESSION_ENDED);
     evidence_set(MMI_UNKNOWN, MMI_IDLE);
@@ -2159,7 +2164,7 @@ static int cicplay_start_mode(int target)
     pthread_attr_t a;
     pthread_t t;
     struct cpl_start_args *start;
-    int lease = -1, err;
+    int lease = -1, projection_claim = -1, err;
     if (target != CPL_AUTO_NONE &&
         !cpl_auto_matches(target, cicplay_auto_target()))
         return CPL_START_TARGET_GONE;
@@ -2168,19 +2173,27 @@ static int cicplay_start_mode(int target)
         pthread_mutex_unlock(&g_lock);
         return CPL_START_ALREADY;
     }
+    err=mmi_claim_acquire(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
+    if(err!=MMI_CLAIM_OK){
+        pthread_mutex_unlock(&g_lock);
+        return err==MMI_CLAIM_BUSY ? CPL_START_RADIO_BUSY : -1;
+    }
     /* Acquire before returning success to the HMI: no refused connection
      * may launch its aux/DSP poller. The worker takes ownership of the fd. */
     if (cpl_radio_lease_acquire(CPL_AA_RADIO_DIR, &lease) == CPL_RADIO_LEASE_REFUSED) {
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
         pthread_mutex_unlock(&g_lock);
         return CPL_START_RADIO_BUSY;
     }
     start = malloc(sizeof(*start));
     if (!start) {
         cpl_radio_lease_release(&lease);
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
         pthread_mutex_unlock(&g_lock);
         return -1;
     }
     start->lease = lease;
+    start->projection_claim = projection_claim;
     start->target = target;
     evidence_set(MMI_UNKNOWN, MMI_WAITING);
     g_busy = 1;
@@ -2198,6 +2211,7 @@ static int cicplay_start_mode(int target)
     if (err) {
         free(start);
         cpl_radio_lease_release(&lease);
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
         evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
         snprintf(g_status, sizeof(g_status), "error creating thread");

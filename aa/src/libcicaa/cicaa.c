@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <pthread.h>
 #include "aa_core.h"
+#include "../../../shared/projection_claim.h"
 #include "aa_usb.h"
 #ifndef CICAA_SDK_FREE
 #include "cic_entropy.h"
@@ -42,6 +43,8 @@ static char g_status[128] = "not started";
 static char g_result[192] = "";
 static volatile int g_busy = 0;
 static int g_logon = 0;
+static int g_projection_claim = -1;
+static pthread_mutex_t g_start_lock=PTHREAD_MUTEX_INITIALIZER;
 #ifdef CICAA_EXPERIMENTAL_RADIO
 /* Same in-process AA state/APIs for USB and wireless; never run both. */
 struct radio_request {
@@ -49,7 +52,6 @@ struct radio_request {
     struct aa_radio_launch_config config;
 };
 static int g_launch_uncertain; /* refuse future radio starts after uncertain cleanup */
-static pthread_mutex_t g_start_lock=PTHREAD_MUTEX_INITIALIZER;
 static int g_radio_selected,g_radio_cancel,g_radio_pending;
 static struct aa_radio_runtime g_radio;
 static int g_auto_handoff;
@@ -99,15 +101,19 @@ static void radio_pending_done(void)
 #endif
 static void worker_done(void)
 {
-#ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_lock(&g_start_lock);
+#ifdef CICAA_EXPERIMENTAL_RADIO
     g_radio_selected=g_radio_cancel=g_radio_pending=0;
+    /* A child may still hold the radio. Keep admission blocked until reboot. */
+    if(!g_launch_uncertain)
 #endif
+    {
+        if(mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&g_projection_claim)!=MMI_CLAIM_OK)
+            snprintf(g_result,sizeof g_result,"Projection cleanup uncertain; restart required");
+    }
     aa_projection_evidence_set(MMI_UNKNOWN, MMI_IDLE);
     g_busy=0;
-#ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_unlock(&g_start_lock);
-#endif
 }
 
 static double now_s(void)
@@ -327,17 +333,18 @@ static int start_worker(void *arg)
     pthread_attr_t a;
     pthread_t t;
     int attr_ok,rc;
-#ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_lock(&g_start_lock);
-#endif
 #ifdef CICAA_EXPERIMENTAL_RADIO
-    if(arg&&g_launch_uncertain){pthread_mutex_unlock(&g_start_lock);return -1;}
+    if(g_launch_uncertain){pthread_mutex_unlock(&g_start_lock);return -1;}
 #endif
     if (g_busy) {
-#ifdef CICAA_EXPERIMENTAL_RADIO
         pthread_mutex_unlock(&g_start_lock);
-#endif
         return 1;
+    }
+    rc=mmi_claim_acquire(MMI_PROJECTION_CLAIM_NAME,&g_projection_claim);
+    if(rc!=MMI_CLAIM_OK){
+        pthread_mutex_unlock(&g_start_lock);
+        return rc==MMI_CLAIM_BUSY ? 2 : -1;
     }
 #ifdef CICAA_EXPERIMENTAL_RADIO
     g_radio_selected=g_radio_pending=arg!=0;g_radio_cancel=0;g_auto_handoff=0;
@@ -353,20 +360,17 @@ static int start_worker(void *arg)
     if(!rc)rc=pthread_create(&t,&a,worker,arg);
     if(attr_ok)pthread_attr_destroy(&a);
     if(rc) {
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&g_projection_claim);
         aa_projection_evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
 #ifdef CICAA_EXPERIMENTAL_RADIO
         g_radio_selected=g_radio_pending=g_radio_cancel=0;
+#endif
         snprintf(g_status, sizeof g_status, "error creating thread");
         pthread_mutex_unlock(&g_start_lock);
-#else
-        snprintf(g_status, sizeof g_status, "error creating thread");
-#endif
         return -1;
     }
-#ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_unlock(&g_start_lock);
-#endif
     return 0;
 }
 int cicaa_start(void){return start_worker(0);}
@@ -426,9 +430,5 @@ int cicaa_cancel_wireless_pending(void)
 const char *cicaa_status(void) { return g_status; }
 const char *cicaa_result(void) { return g_result; }
 int cicaa_busy(void) {
-#ifdef CICAA_EXPERIMENTAL_RADIO
     int busy;pthread_mutex_lock(&g_start_lock);busy=g_busy;pthread_mutex_unlock(&g_start_lock);return busy;
-#else
-    return g_busy;
-#endif
 }

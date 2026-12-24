@@ -67,6 +67,7 @@ private:
 }
 
 #include "aap_paths.h"
+#include "../../../shared/projection_status.h"
 #ifndef AAP_ALPHA_FORCE_HU
 #define AAP_ALPHA_FORCE_HU 0
 #endif
@@ -263,6 +264,7 @@ typedef const char* (*fn_str)(void);
 typedef int (*fn_input)(int, int, int);
 typedef void (*fn_void)(void);
 static fn_int g_aa_start = 0, g_aa_busy = 0, g_aa_proj = 0;
+static unsigned (*g_aa_evidence)(void) = 0;
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
 typedef int (*fn_auto_start)(const char*const*,int);
 static fn_auto_start g_aa_start_auto=0;
@@ -1318,7 +1320,9 @@ static void* aa_poll_thread(void*) {
     if (!dsp_patch_ensure()) { ui(app, MODEL_STATUS, "Could not load the patched DSP (reinstall)"); }
     while (app) {
         sleep(1);
-        status_show(app, snap(g_aa_status(), st, sizeof st));
+        const char* compact = (!g_logs && g_aa_evidence && (g_lang==AAP_HU || g_lang==AAP_EN))
+            ? mmi_status_short(g_aa_evidence(), MMI_AA, g_lang==AAP_HU) : 0;
+        status_show(app, compact ? compact : snap(g_aa_status(), st, sizeof st));
         if (!g_aa_busy()) break;
         int proj = g_aa_proj ? g_aa_proj() : 1;
         int user_wants = g_live_user && !g_user_off;
@@ -1388,6 +1392,7 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
         if (!h) { ui(app, MODEL_STATUS, "Could not load libcicaa.so"); return true; }
         g_aa_start = (fn_int)dlsym(h, "cicaa_start");
         g_aa_busy = (fn_int)dlsym(h, "cicaa_busy");
+        g_aa_evidence = (unsigned (*)(void))dlsym(h, "cicaa_session_evidence");
         g_aa_cancel_pending = (fn_int)dlsym(h, "cicaa_cancel_wireless_pending");
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
         g_aa_start_auto=(fn_auto_start)dlsym(h,"cicaa_start_auto");
@@ -1408,7 +1413,11 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
 #else
     int rc = g_aa_start();
 #endif
-    if (rc != 0) { ui(app, MODEL_STATUS, rc == 1 ? "Already running" : "Error starting AA"); return true; }
+    if (rc != 0) {
+        ui(app, MODEL_STATUS, rc == 1 ? "Already running" :
+            rc == 2 ? (g_lang==AAP_HU ? "Másik kapcsolat aktív" : "Projection busy") : "Error starting AA");
+        return true;
+    }
     g_resume.begin(); g_live_user = 1; g_aa_polling = 1;
     if (spawn(&aa_poll_thread) != 0) { if (g_aa_cancel_pending) g_aa_cancel_pending(); g_resume.cancel(); g_live_user = 0; g_aa_polling = 0; ui(app, MODEL_STATUS, "Error creating thread"); return true; }
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT

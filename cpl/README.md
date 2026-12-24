@@ -266,3 +266,30 @@ sessions are not eligible. Older installed binaries without the optional
 exports are unchanged; in particular this source change is not a rebuilt
 0.2.14 AA release. Host contract test:
 `sh cpl/tests/run_projection_evidence_tests.sh`.
+
+### Cross-backend admission and compact status
+
+Both rebuilt backends acquire the same RAM-backed named shared-memory
+object with `O_CREAT|O_EXCL` before accepting a session start. This is an
+atomic cooperative admission check even if the DSOs share HmiMain's PID,
+where POSIX record locks cannot distinguish their threads. AA releases it
+after transport/child cleanup; CarPlay releases it after backend cleanup.
+A refused CarPlay start enters its existing bounded busy-retry path; AA
+returns a distinct busy code. The independent radio lease and HMI
+display/audio ownership checks remain necessary. The admission gate does
+not reserve HMI routes after the backend ends, and does not apply to
+legacy binaries or independent radio pairing utilities.
+
+An abandoned object is deliberately never stolen after a crash or
+uncertain cleanup; a full CIC reboot is the recovery. The target's
+`shm_open(O_EXCL)` and `shm_unlink` semantics must be checked on QNX
+6.3.2 before enabling a joint release. Both updated backends must be
+installed together for the new gate to cover both platforms. This does
+not implement automatic wireless platform discovery or switch preference
+away from the existing configured policy.
+
+When logging is off, the English and Hungarian HMI display a compact
+session/transport status from the optional evidence export. Older
+backends, other languages, enabled diagnostics, and terminal results
+retain existing behavior. Host contract and concurrency test:
+`sh cpl/tests/run_projection_claim_tests.sh`.
