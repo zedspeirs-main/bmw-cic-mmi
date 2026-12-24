@@ -61,6 +61,7 @@
 #include "cpl_messages.h"
 #include "cpl_paths.h"
 #include "cpl_radio_lease.h"
+#include "cpl_auto_policy.h"
 #include "dsp_hooks.h"
 #include "file_writer.h"
 #include "input_latency.h"
@@ -1513,6 +1514,21 @@ static void cpu_log(const struct cpu_mark *a, const struct cpu_mark *b)
 /* ---------------- worker ---------------- */
 int cicplay_stopping(void);
 static void on_usb_restart(int up);
+/* The same intent is used from the HMI event through worker execution.
+ * AA's directory is installer-owned: an inaccessible/invalid path counts
+ * as managed, never as permission to auto-start on the shared dongle. */
+static int aa_radio_managed(void)
+{
+    struct stat s;
+    if (lstat(CPL_AA_RADIO_DIR, &s) == 0) return 1;
+    return errno != ENOENT;
+}
+int cicplay_auto_target(void)
+{
+    return cpl_auto_select(cp_usb_qnx_apple_present(), cp_usb_qnx_dead(),
+                           cp_rtl_qnx_present(), aa_radio_managed());
+}
+struct cpl_start_args { int lease, target; };
 static void *worker(void *arg)
 {
     struct session s;
@@ -1522,10 +1538,11 @@ static void *worker(void *arg)
     struct cp_wireless *wireless_ctx = NULL;
     struct iap2_client *iap2 = NULL;
     int usb_open = 0, input_running = 0, wireless = 0;
-    int radio_lease = -1;
+    struct cpl_start_args start = *(struct cpl_start_args *)arg;
+    int radio_lease = start.lease;
     pthread_t input_tid;
     sigset_t set;
-    (void)arg;
+    free(arg);
     memset(&s, 0, sizeof(s));
     memset(&usb, 0, sizeof(usb));
 
@@ -1555,12 +1572,14 @@ static void *worker(void *arg)
         LOGI(TAG, "worker priority %d (policy %d), inherited by the receive threads", sp.sched_priority,
              policy);
     }
-    /* AA's supervisor/provider own bytes 0 and 1 while starting, pairing or
-     * running. Take both before any USB probe or media/voice setup. Hold for
-     * wired sessions too: the two projection stacks must not compete. */
-    if (cpl_radio_lease_acquire(CPL_AA_RADIO_DIR, &radio_lease) == CPL_RADIO_LEASE_REFUSED) {
-        snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_RADIO_BUSY);
-        status(CPL_MSG_RADIO_BUSY);
+    /* The lease was already taken by the HMI start API before it could
+     * launch its HMI/DSP poller. Recheck the selected transport after
+     * thread scheduling; never silently fall back to another transport. */
+    if (start.target != CPL_AUTO_NONE &&
+        !cpl_auto_matches(start.target, cicplay_auto_target())) {
+        snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
+        status(CPL_MSG_AUTO_TARGET_GONE);
+        cpl_radio_lease_release(&radio_lease);
         g_busy = 0;
         return NULL;
     }
@@ -1688,7 +1707,9 @@ static void *worker(void *arg)
         LOGI(TAG, "drive side offered as %s%s", v ? "RHD" : "LHD", f ? " (" CPL_DRIVE_TXT ")" : "");
     }
     /* A hung USB (the cable's session ended that way) is put right by the wired open, never by the wireless one. */
-    wireless = !cp_usb_qnx_dead() && !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400);
+    wireless = start.target == CPL_AUTO_WIFI ||
+        (start.target == CPL_AUTO_NONE && !cp_usb_qnx_dead() &&
+         !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400));
     pthread_mutex_lock(&g_lock);
     g_wireless_mode = wireless;
     g_bt_peer[0] = '\0';
@@ -2066,26 +2087,61 @@ out:
 }
 
 /* ---------------- exported API (CPPlugin, dlsym) ---------------- */
-int cicplay_start(void)
+static int cicplay_start_mode(int target)
 {
     pthread_attr_t a;
     pthread_t t;
-    if (g_busy)
-        return 1;
+    struct cpl_start_args *start;
+    int lease = -1, err;
+    if (target != CPL_AUTO_NONE &&
+        !cpl_auto_matches(target, cicplay_auto_target()))
+        return CPL_START_TARGET_GONE;
+    pthread_mutex_lock(&g_lock);
+    if (g_busy) {
+        pthread_mutex_unlock(&g_lock);
+        return CPL_START_ALREADY;
+    }
+    /* Acquire before returning success to the HMI: no refused connection
+     * may launch its aux/DSP poller. The worker takes ownership of the fd. */
+    if (cpl_radio_lease_acquire(CPL_AA_RADIO_DIR, &lease) == CPL_RADIO_LEASE_REFUSED) {
+        pthread_mutex_unlock(&g_lock);
+        return CPL_START_RADIO_BUSY;
+    }
+    start = malloc(sizeof(*start));
+    if (!start) {
+        cpl_radio_lease_release(&lease);
+        pthread_mutex_unlock(&g_lock);
+        return -1;
+    }
+    start->lease = lease;
+    start->target = target;
     g_busy = 1;
     g_stop = 0;
     g_closed = 0;
     g_result[0] = 0;
     snprintf(g_status, sizeof(g_status), "starting...");
-    pthread_attr_init(&a);
-    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&a, 512 * 1024);
-    if (pthread_create(&t, &a, worker, NULL) != 0) {
+    err = pthread_attr_init(&a);
+    if (!err) {
+        err = pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        if (!err) err = pthread_attr_setstacksize(&a, 512 * 1024);
+        if (!err) err = pthread_create(&t, &a, worker, start);
+        pthread_attr_destroy(&a);
+    }
+    if (err) {
+        free(start);
+        cpl_radio_lease_release(&lease);
         g_busy = 0;
         snprintf(g_status, sizeof(g_status), "error creating thread");
-        return -1;
     }
-    return 0;
+    pthread_mutex_unlock(&g_lock);
+    return err ? -1 : CPL_START_OK;
+}
+int cicplay_start(void) { return cicplay_start_mode(CPL_AUTO_NONE); }
+int cicplay_start_auto(int target)
+{
+    if (target != CPL_AUTO_USB && target != CPL_AUTO_WIFI)
+        return CPL_START_TARGET_GONE;
+    return cicplay_start_mode(target);
 }
 
 int cicplay_busy(void) { return g_busy; }

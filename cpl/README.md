@@ -88,13 +88,30 @@ provider or pairing process causes CarPlay to decline the connection rather
 than take the adapter. The lock file is never removed. When the Android Auto
 radio directory is absent, standalone CarPlay behavior is unchanged.
 
-This is a cooperative exclusion guard, not automatic AA/CarPlay preference or
-handoff. In dual-plugin experiments keep only the preferred plugin's automatic
-start enabled and disconnect it before trying the other. It does not guard old
-non-cooperating builds, every display/audio route, or simultaneous installation.
-Do not install while a projection session is running. Target QNX validation and
-an iPhone end-to-end session remain required. Host test:
-`sh cpl/tests/run_cpl_radio_lease_tests.sh`.
+The start API acquires the lease before returning success to the HMI; a
+refused request does not start the HMI session poller or its DSP preflight.
+Auto-open also distinguishes an actual Apple USB device (or known wired USB
+hang) from the mere presence of the shared radio dongle:
+
+| Observed hardware | CarPlay auto-open eligibility |
+| --- | --- |
+| USB iPhone | USB; never fall back to wireless if the phone disappears |
+| RTL8821CU alone, AA radio directory absent | Wireless as before (standalone CarPlay) |
+| RTL8821CU alone, AA radio directory present/ambiguous | No automatic CarPlay start |
+| No eligible device | No automatic start |
+
+The selected transport is pinned through the queued HMI request and checked
+again at worker startup. Manual Connect retains existing transport detection
+subject to the shared lease. A user Disconnect or disabling auto-open cancels
+a queued automatic request. This is intentionally conservative: it does not
+yet choose the wireless platform based on the last paired phone, coordinate
+older non-cooperating builds, or arbitrate every display/audio route. A wired
+iPhone may be refused if Android Auto already owns the radio; the two plugins
+do not preempt each other. Do not install during a projection session.
+Target QNX validation and iPhone end-to-end testing remain required.
+
+Host tests: `sh cpl/tests/run_cpl_radio_lease_tests.sh` and
+`sh cpl/tests/run_cpl_auto_policy_tests.sh`.
 
 
 Wireless CarPlay needs a USB Wi-Fi + Bluetooth dongle with the Realtek **RTL8821CU** chip. Tested: TP-Link Archer

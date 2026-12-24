@@ -10,6 +10,7 @@
  * pure C runtime dependencies (libusbdi, libm, libc only). */
 #include "cpl_messages.h"
 #include "cpl_i18n.h"
+#include "cpl_auto_policy.h"
 #ifndef CPL_HMI_HOST_TEST
 #include "cpl_paths.h"
 #include "cpl_hmi_api.h"
@@ -96,6 +97,8 @@ typedef char hmi_pointer_must_be_32_bits[sizeof(void*) == 4 ? 1 : -1];
 
 extern "C" {
 int cicplay_start(void);
+int cicplay_start_auto(int);
+int cicplay_auto_target(void);
 int cicplay_busy(void);
 int cicplay_video_ready(void);
 const char* cicplay_status(void);
@@ -297,7 +300,8 @@ static fn_input g_cp_input = 0;
 static fn_location g_cp_location = 0;
 static fn_int1 g_cp_route = 0;
 /* USB watch for auto-open; optional (auto-open is off without them). */
-static fn_int g_cp_watch_start = 0, g_cp_arrivals = 0, g_cp_present = 0;
+static fn_int g_cp_watch_start = 0, g_cp_arrivals = 0, g_cp_auto_target = 0;
+static fn_int1 g_cp_start_auto = 0;
 static fn_int g_cp_usb_hung = 0;         /* optional: no reconnect after a USB hang without it */
 static fn_void g_cp_watch_stop = 0;
 /* Voice (Siri, calls); optional: without both, no audio connection 0x31 and no
@@ -360,9 +364,10 @@ static int load_lib(void* app) {
                 g_cp_watch_start = (fn_int)dlsym(h, "cicplay_watch_start");
                 g_cp_watch_stop = (fn_void)dlsym(h, "cicplay_watch_stop");
                 g_cp_arrivals = (fn_int)dlsym(h, "cicplay_arrivals");
-                g_cp_present = (fn_int)dlsym(h, "cicplay_apple_present");
+                g_cp_auto_target = (fn_int)dlsym(h, "cicplay_auto_target");
+                g_cp_start_auto = (fn_int1)dlsym(h, "cicplay_start_auto");
                 g_cp_usb_hung = (fn_int)dlsym(h, "cicplay_usb_hung");
-                if (!(g_cp_watch_start && g_cp_watch_stop && g_cp_arrivals && g_cp_present))
+                if (!(g_cp_watch_start && g_cp_watch_stop && g_cp_arrivals && g_cp_auto_target && g_cp_start_auto))
                     g_cp_watch_start = 0;
                 g_cp_voice_wanted = (fn_int)dlsym(h, "cicplay_voice_wanted");
                 g_cp_voice_conn = (fn_void1)dlsym(h, "cicplay_voice_connection");
@@ -428,7 +433,8 @@ static void hmi_bind_cicplay() {
     g_cp_watch_start = &cicplay_watch_start;
     g_cp_watch_stop = &cicplay_watch_stop;
     g_cp_arrivals = &cicplay_arrivals;
-    g_cp_present = &cicplay_apple_present;
+    g_cp_auto_target = &cicplay_auto_target;
+    g_cp_start_auto = &cicplay_start_auto;
     g_cp_usb_hung = &cicplay_usb_hung;
     g_cp_voice_wanted = &cicplay_voice_wanted;
     g_cp_voice_conn = &cicplay_voice_connection;
@@ -2278,6 +2284,8 @@ static void auto_runtime_shutdown() {
 enum { AO_WAIT, AO_ON, AO_OFF, AO_CRASH, AO_NOHMI, AO_NOLIB, AO_PAUSED };
 static volatile int g_ao_state = AO_WAIT;
 static volatile int g_ao_running = 0;     /* an automatic start is in progress (marker on the HDD) */
+static volatile int g_ao_target = CPL_AUTO_NONE; /* pinned USB or Wi-Fi intent, until the HMI consumes it */
+static volatile int g_ao_last_target = CPL_AUTO_NONE; /* eligibility at the last accepted start */
 static volatile int g_ao_fails = 0;       /* automatic starts in a row without a picture */
 static volatile long g_ao_last_end = 0;   /* mono_ms() of the last session end */
 static volatile long g_ao_trigger_ms = 0; /* mono_ms() of the last automatic start */
@@ -2291,12 +2299,12 @@ static volatile int g_bye = 0;            /* Disconnect pressed since the last C
 /* The automatic start did not happen (refused before a session began): not a failure. */
 static void ao_cancel(const char* why) {
     if (!g_ao_running) return;
-    unlink(CPL_AUTO_MARK); g_ao_running = 0;
+    unlink(CPL_AUTO_MARK); g_ao_running = 0; g_ao_target = CPL_AUTO_NONE;
     clog(why);
 }
 static void ao_done(int shown) {
     if (!g_ao_running) return;
-    unlink(CPL_AUTO_MARK); g_ao_running = 0;
+    unlink(CPL_AUTO_MARK); g_ao_running = 0; g_ao_target = CPL_AUTO_NONE;
     g_ao_fails = shown ? 0 : g_ao_fails + 1;
     clog_val(shown ? "auto start ok" : "auto start without picture, in a row", g_ao_fails);
 }
@@ -2439,14 +2447,21 @@ static void* cp_poll_thread(void*) {
     int live_req = 0, dsp_ok = 0, hidden_req = 0, aux_wait_said = 0;
     clog("=== CarPlay session ===");
     g_aux = 0;
-    aux_start();                                 /* first: it runs while the DSP link, the probe and the phone do */
-    dsp_ok = dsp_patch_ensure();
-    if (!dsp_ok) ui(app, MODEL_STATUS, CPL_MSG_DSP_LINK_FAILED);
     g_disp_closed = 0;
     g_dra_probed = 0; g_dra_fail = 0; g_dra_note = "";
-    aux_ensure();
-    while (app && g_app) {
+    /* A device may have disappeared after the start API returned. Do not
+     * initialize media for a worker which has already refused or ended. */
+    if (g_cp_busy()) {
+        aux_start();
+        if (g_cp_busy()) {
+            dsp_ok = dsp_patch_ensure();
+            if (!dsp_ok) ui(app, MODEL_STATUS, CPL_MSG_DSP_LINK_FAILED);
+        }
+        if (g_cp_busy()) aux_ensure();
+    }
+    while (app && g_app && g_cp_busy()) {
         sleep(1);
+        if (!g_cp_busy()) break;
         aux_ensure();
         status_show(app, snap(g_cp_status(), st, sizeof st));
         int want = g_live_user;
@@ -2483,8 +2498,10 @@ static void* cp_poll_thread(void*) {
     if ((g_v.st != V_IDLE || g_p.st != P_IDLE) && !auto_busy_control()) hmi_post(JOB_VOICE);
     keys_restore();
     dsp_release();
-    ao_done(g_session_shown);
     char rs[160]; snap(g_cp_result(), rs, sizeof rs);
+    if (str_eq(rs, CPL_MSG_RADIO_BUSY) || str_eq(rs, CPL_MSG_AUTO_TARGET_GONE))
+        ao_cancel("auto-open: target no longer eligible");
+    else ao_done(g_session_shown);
     status_show(app, rs[0] ? rs : snap(g_cp_status(), st, sizeof st));
     g_ao_last_end = mono_ms();
     g_ao_need_unplug = 1;
@@ -2499,6 +2516,8 @@ static void* cp_poll_thread(void*) {
  * executor. Returns 1 if a session was started. */
 static int do_connect(void* app, int automatic) {
     if (!app) return 0;
+    /* A delayed executor job may survive disabling auto-open or Disconnect. */
+    if (automatic && (!g_ao_running || g_ao_target == CPL_AUTO_NONE)) return 0;
     if (!g_iba_marshal_ok && pthread_self() == g_hmi_tid) iba_capture_pu();
     if (g_iba_no_profile) {
         ui(app, MODEL_STATUS, CPL_MSG_UNSUPPORTED_VERSION);
@@ -2530,12 +2549,17 @@ static int do_connect(void* app, int automatic) {
     if (!load_lib(app)) { if (automatic) ao_cancel("auto-open: libcicplay not loaded"); return 0; }
     if (g_logs) mkdir(CPL_LOGDIR, 0755);
     clog_val("connect: native route exports found", rgb_lib());
-    int rc = g_cp_start();
-    if (rc != 0) {
-        ui(app, MODEL_STATUS, rc == 1 ? CPL_MSG_ALREADY_RUNNING : CPL_MSG_START_ERROR);
+    int target = automatic ? g_ao_target : (g_cp_auto_target ? g_cp_auto_target() : CPL_AUTO_NONE);
+    int rc = automatic ? (g_cp_start_auto ? g_cp_start_auto(target) : CPL_START_TARGET_GONE)
+                       : g_cp_start();
+    if (rc != CPL_START_OK) {
+        ui(app, MODEL_STATUS, rc == CPL_START_ALREADY ? CPL_MSG_ALREADY_RUNNING :
+            rc == CPL_START_RADIO_BUSY ? CPL_MSG_RADIO_BUSY :
+            rc == CPL_START_TARGET_GONE ? CPL_MSG_AUTO_TARGET_GONE : CPL_MSG_START_ERROR);
         if (automatic) ao_cancel("auto-open: cicplay_start refused");
         return 0;
     }
+    g_ao_last_target = target;
     keys_install();
     g_tilt_key = 0;   /* a new receiver: nothing is held there */
     tui_keys_release("new connect");
@@ -3998,12 +4022,14 @@ static void keys_restore() {
  *  - CPL_AUTO_MAX_FAILS automatic starts in a row without a picture pause it until
  *    the Auto-open button is pressed (a phone that fails every time would otherwise
  *    be retried at each re-enumeration). */
-static void ao_trigger() {
-    if (g_cp_polling || auto_busy_control()) return;
+static void ao_trigger(int target) {
+    if (target == CPL_AUTO_NONE || !g_cp_auto_target ||
+        !cpl_auto_matches(target, g_cp_auto_target())) return;
+    if (g_cp_polling || g_ao_running || auto_busy_control()) return;
     int other = foreign_live();
     if (other) { clog_val("auto-open: a cicaalive that is not ours runs, not starting; pid", other); return; }
     if (!touch(CPL_AUTO_MARK, 1)) { clog("auto-open: cannot write the marker, not starting"); return; }
-    g_ao_running = 1; g_ao_trigger_ms = mono_ms();
+    g_ao_target = target; g_ao_running = 1; g_ao_trigger_ms = mono_ms();
     if (!hmi_post(JOB_CONNECT_AUTO)) ao_cancel("auto-open: HMI executor refused");
 }
 static int ao_eval() {
@@ -4019,7 +4045,7 @@ static void hmi_ao_loop(volatile int* quit_flag) {
     g_ao_off = file_exists(CPL_AUTO_OFF);
     g_ao_crash = file_exists(CPL_AUTO_MARK);
     if (g_ao_crash) clog("auto-open: autostart.run left by an unfinished automatic start -> off");
-    int watching = 0, pending = 0, last = 0, waiting = 0;
+    int watching = 0, pending = 0, last = 0, waiting = 0, last_target = CPL_AUTO_NONE;
     long armed = 0, tried = 0;
     while (!(*quit_flag) && g_app) {
         int st = ao_eval();
@@ -4034,7 +4060,8 @@ static void hmi_ao_loop(volatile int* quit_flag) {
                 if (g_ao_usb_tries >= CPL_AUTO_USB_TRIES) g_ao_lib_failed = 1;
             } else {
                 watching = 1; g_ao_usb_tries = 0; armed = mono_ms();
-                last = g_cp_arrivals(); pending = g_cp_present(); clog_val("auto-open armed, iPhone present", pending);
+                last = g_cp_arrivals(); last_target = g_cp_auto_target(); pending = last_target != CPL_AUTO_NONE;
+                clog_val("auto-open armed, eligible transport", last_target);
             }
         } else if (watching && st != AO_ON) { g_cp_watch_stop(); watching = 0; pending = 0; clog("auto-open disarmed"); }
         /* io-usb gone: the connection to it is dead (a Connect would reuse it). Not under a session. */
@@ -4048,16 +4075,21 @@ static void hmi_ao_loop(volatile int* quit_flag) {
         if (g_ao_running && !g_cp_polling && (unsigned long)(mono_ms() - g_ao_trigger_ms) > 20000UL)
             ao_cancel("auto-open: Connect did not run on the HMI thread");
         if (watching && (unsigned long)(mono_ms() - armed) >= (unsigned long)CPL_AUTO_SETTLE_MS) {
-            int n = g_cp_arrivals();
-            if (n != last) { last = n; pending = 1; clog("auto-open: iPhone attached"); }
-            /* After a session (also after Disconnect) only a new plug-in counts: the phone
-               re-enumerates when a session switches it to CarPlay mode or lets it go. */
-            if (g_ao_need_unplug && !g_cp_polling && !g_cp_present()) { g_ao_need_unplug = 0; clog("auto-open: iPhone unplugged"); }
+            int n = g_cp_arrivals(), target = g_cp_auto_target();
+            if (n != last || target != last_target) {
+                last = n; last_target = target; pending = target != CPL_AUTO_NONE;
+                clog_val("auto-open: eligible transport", target);
+            }
+            /* Ignore re-enumeration of the transport that just ended; a
+             * different eligible transport is a genuine new selection. */
+            if (g_ao_need_unplug && !g_cp_polling &&
+                (target == CPL_AUTO_NONE || target != g_ao_last_target))
+                g_ao_need_unplug = 0;
             if (pending) {
-                if (g_cp_polling || g_ao_running || g_ao_need_unplug) pending = 0;   /* our own session's re-enumeration */
+                if (g_cp_polling || g_ao_running || g_ao_need_unplug) pending = 0;
                 else if ((unsigned long)(mono_ms() - g_ao_last_end) >= (unsigned long)CPL_AUTO_COOLDOWN_MS || !g_ao_last_end) {
                     pending = 0;
-                    if (g_cp_present()) ao_trigger();
+                    ao_trigger(target);
                 }
             }
         }
@@ -4066,7 +4098,7 @@ static void hmi_ao_loop(volatile int* quit_flag) {
             unsigned long since = (unsigned long)(mono_ms() - g_usb_again_ms);
             if (since > (unsigned long)CPL_USB_AGAIN_GIVE_UP_MS) { g_usb_again = 0; clog("USB hang: not reconnected, press Connect"); }
             else if (since >= (unsigned long)CPL_AUTO_COOLDOWN_MS) {
-                ao_trigger();
+                ao_trigger(CPL_AUTO_USB);
                 if (g_ao_running) { g_usb_again = 0; ++g_usb_agains; clog("USB hang: connecting again"); }
             }
         }
@@ -4076,11 +4108,19 @@ static void hmi_ao_loop(volatile int* quit_flag) {
 }
 
 static void hmi_on_connect(void* app) {
+    if (!g_cp_polling) ao_cancel("auto-open: replaced by manual Connect");
     status_line(app);
     do_connect(app, 0);
 }
 static void hmi_on_disconnect(void* app) {
     g_bye = 1; g_usb_again = 0;
+    if (!g_cp_polling) {
+        if (g_ao_running) {
+            g_ao_last_target = g_ao_target;
+            g_ao_need_unplug = 1;
+        }
+        ao_cancel("auto-open: cancelled by Disconnect");
+    }
     if (g_cp_busy && g_cp_busy() && g_cp_input) { g_cp_input(CICPLAY_IN_BYEBYE, 0, 0); clog("Disconnect pressed"); }
     else if (!g_cp_polling) close_retry(app);
 }
@@ -4095,6 +4135,8 @@ static void hmi_on_auto(void* app) {
         clog("Auto-open on");
     } else {
         touch(CPL_AUTO_OFF, 1); g_ao_off = 1;
+        g_usb_again = 0;
+        if (!g_cp_polling) ao_cancel("auto-open: disabled before start");
         clog("Auto-open off");
     }
     status_line(app);
