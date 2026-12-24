@@ -1875,10 +1875,26 @@ static void *worker(void *arg)
     struct timespec last_idr = {0, 0};
     int voice_was = 0, conn_was = 0, prompt_was = 0, pconn_was = 0, il_was_active = 0;
     struct cpu_mark cpu_a;
+    /* While waiting for the first phone, release the shared radio if AA
+     * becomes the preferred transport again. No active-session preemption. */
+    long long next_preference_check = mono_ms();
     cpu_read(&cpu_a);
     while (!g_stop && !g_closed) {
         struct timespec now;
         worker_wait(200);
+        if (start.target == CPL_AUTO_WIFI && !g_phone_came &&
+            mono_ms() >= next_preference_check) {
+            next_preference_check = mono_ms() + 1000;
+            if (cpl_auto_idle_revoke(start.target, g_phone_came,
+                    cpl_wireless_preference(CPL_AA_RADIO_DIR, CPL_STATE_DIR))) {
+                /* A callback may have accepted a phone while checking files. */
+                if (!g_phone_came) {
+                    snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
+                    LOGI(TAG, "idle automatic wireless listener: AA preference restored");
+                    break;
+                }
+            }
+        }
         if (wireless && wireless_ctx) {
             struct cp_stream *bt_stream = NULL;
             pthread_mutex_lock(&g_lock);

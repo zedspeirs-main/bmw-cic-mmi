@@ -33,4 +33,19 @@ static inline int cpl_auto_matches(int requested, int observed)
     return (requested == CPL_AUTO_USB || requested == CPL_AUTO_WIFI) &&
            requested == observed;
 }
+/* Wireless adapter presence is not a confirmed projection. For automatic
+ * Wi-Fi starts keep the HMI media path idle until the receiver has video.
+ * Manual and USB starts preserve the existing parallel initialization. */
+static inline int cpl_auto_media_ready(int automatic_wireless, int video_ready)
+{
+    return !automatic_wireless || video_ready;
+}
+/* Do not revoke an established/negotiating session in response to a
+ * preference change. Only give up an idle automatic wireless listener. */
+static inline int cpl_auto_idle_revoke(int target, int phone_seen, int preference)
+{
+    return target == CPL_AUTO_WIFI && !phone_seen &&
+           preference != CPL_WIRELESS_STANDALONE &&
+           preference != CPL_WIRELESS_CARPLAY;
+}
 #endif

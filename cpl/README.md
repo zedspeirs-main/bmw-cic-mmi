@@ -121,6 +121,18 @@ or losing the selected eligibility cancels that wait. This is intentionally
 conservative: it does not identify which wireless phone is nearby, preempt an
 active session, coordinate older non-cooperating builds, or arbitrate every
 display/audio route. Do not install during a projection session.
+Automatic wireless CarPlay now waits for the receiver's video-ready signal
+before the HMI starts auxsrc, links/reboots the media DSP, or probes decoder 3.
+If no video becomes ready, that HMI media takeover and its DSP-release helper
+are skipped. The wireless radio and native receiver still initialize and use
+the existing bonded-phone paging/connection machinery; this is not a passive
+Bluetooth scan. Manual and USB connections keep immediate media preparation.
+While the automatic wireless listener has not accepted an AirPlay connection,
+it rechecks the AA preference once per second and stops its own listener to
+release the radio lease if AA becomes preferred. A session that has already
+seen a phone is not deliberately interrupted by this preference check.
+This does not detect an Android phone over Bluetooth, unify the two Bluetooth
+stacks, or guarantee an instantaneous handoff at the connection boundary.
 Target QNX validation and iPhone end-to-end testing remain required.
 
 Host tests: `sh cpl/tests/run_cpl_radio_lease_tests.sh` and

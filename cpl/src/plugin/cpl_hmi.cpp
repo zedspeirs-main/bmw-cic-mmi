@@ -2286,6 +2286,7 @@ enum { AO_WAIT, AO_ON, AO_OFF, AO_CRASH, AO_NOHMI, AO_NOLIB, AO_PAUSED };
 static volatile int g_ao_state = AO_WAIT;
 static volatile int g_ao_running = 0;     /* an automatic start is in progress (marker on the HDD) */
 static volatile int g_ao_target = CPL_AUTO_NONE; /* pinned USB or Wi-Fi intent, until the HMI consumes it */
+static volatile int g_ao_wait_media = 0; /* automatic Wi-Fi: do not acquire media before video */
 static volatile int g_ao_last_target = CPL_AUTO_NONE; /* eligibility at the last accepted start */
 static volatile int g_ao_fails = 0;       /* automatic starts in a row without a picture */
 static volatile long g_ao_last_end = 0;   /* mono_ms() of the last session end */
@@ -2470,25 +2471,28 @@ static void* cp_poll_thread(void*) {
     void* app = g_app;
     char st[96];
     int live_req = 0, dsp_ok = 0, hidden_req = 0, aux_wait_said = 0;
+    int media_started = 0;
     clog("=== CarPlay session ===");
     g_aux = 0;
     g_disp_closed = 0;
     g_dra_probed = 0; g_dra_fail = 0; g_dra_note = "";
-    /* A device may have disappeared after the start API returned. Do not
-     * initialize media for a worker which has already refused or ended. */
-    if (g_cp_busy()) {
-        aux_start();
-        if (g_cp_busy()) {
-            dsp_ok = dsp_patch_ensure();
-            if (!dsp_ok) ui(app, MODEL_STATUS, CPL_MSG_DSP_LINK_FAILED);
-        }
-        if (g_cp_busy()) aux_ensure();
-    }
+    /* Automatic wireless discovery may wait for a bonded phone indefinitely.
+     * Do not change the AuxIn source, reboot the DSP or probe its audio
+     * decoder merely because a radio dongle was attached. */
     while (app && g_app && g_cp_busy()) {
-        sleep(1);
+        status_show(app, snap(g_cp_status(), st, sizeof st));
+        if (!media_started && cpl_auto_media_ready(g_ao_wait_media, g_cp_video())) {
+            media_started = 1;
+            g_ao_wait_media = 0;
+            aux_start();
+            if (g_cp_busy()) {
+                dsp_ok = dsp_patch_ensure();
+                if (!dsp_ok) ui(app, MODEL_STATUS, CPL_MSG_DSP_LINK_FAILED);
+            }
+        }
+        if (!media_started) { sleep(1); continue; }
         if (!g_cp_busy()) break;
         aux_ensure();
-        status_show(app, snap(g_cp_status(), st, sizeof st));
         int want = g_live_user;
         /* The player ended by itself while the user was away (another source picked,
            the sink taken, an error): nothing is requested any more. */
@@ -2515,6 +2519,7 @@ static void* cp_poll_thread(void*) {
            (it keeps ticking while voice_needs_tick()). */
         if (((voice_lib() && g_cp_voice_wanted()) || (prompt_lib() && g_cp_prompt_wanted())) && !auto_busy_control()) hmi_post(JOB_VOICE);
         if (!g_cp_busy()) break;
+        sleep(1);
     }
     /* also with no request of ours open: Connect asks for the display too (do_connect) */
     if (live_req || close_left()) { clog("CarPlay ended -> stop display"); auto_request(4); }
@@ -2522,7 +2527,8 @@ static void* cp_poll_thread(void*) {
        sees the session gone; wake it in case it is idle. */
     if ((g_v.st != V_IDLE || g_p.st != P_IDLE) && !auto_busy_control()) hmi_post(JOB_VOICE);
     keys_restore();
-    dsp_release();
+    if (media_started) dsp_release();
+    g_ao_wait_media = 0;
     char rs[160]; snap(g_cp_result(), rs, sizeof rs);
     if (str_eq(rs, CPL_MSG_RADIO_BUSY) || str_eq(rs, CPL_MSG_AUTO_TARGET_GONE))
         ao_cancel("auto-open: target no longer eligible");
@@ -2594,13 +2600,16 @@ static int do_connect(void* app, int automatic) {
     }
     radio_retry_clear();
     g_ao_last_target = target;
+    g_ao_wait_media = automatic && target == CPL_AUTO_WIFI;
     keys_install();
     g_tilt_key = 0;   /* a new receiver: nothing is held there */
     tui_keys_release("new connect");
     g_live_user = 1; g_focus_left = 0; g_session_shown = 0;
     g_cp_polling = 1;
     if (spawn(&cp_poll_thread) != 0) {
-        g_cp_polling = 0; ui(app, MODEL_STATUS, CPL_MSG_THREAD_ERROR);
+        g_cp_polling = 0; g_ao_wait_media = 0; ui(app, MODEL_STATUS, CPL_MSG_THREAD_ERROR);
+        if (g_cp_input) g_cp_input(CICPLAY_IN_BYEBYE, 0, 0);
+        keys_restore();
         if (automatic) ao_cancel("auto-open: no poll thread");
         return 0;
     }

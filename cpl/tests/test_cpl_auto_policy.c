@@ -31,6 +31,15 @@ int main(void)
     /* Revoking explicit CarPlay preference refuses a queued wireless start. */
     assert(cpl_auto_matches(CPL_AUTO_WIFI, cpl_auto_select(0,0,1,CPL_WIRELESS_CARPLAY)));
     assert(!cpl_auto_matches(CPL_AUTO_WIFI, cpl_auto_select(0,0,1,CPL_WIRELESS_AA)));
+    for (int automatic = 0; automatic <= 1; ++automatic)
+        for (int video = 0; video <= 1; ++video)
+            assert(cpl_auto_media_ready(automatic, video) == (!automatic || video));
+    for (int target = 0; target <= 2; ++target)
+        for (int seen = 0; seen <= 1; ++seen)
+            for (int pref = -1; pref <= 3; ++pref)
+                assert(cpl_auto_idle_revoke(target, seen, pref) ==
+                    (target == CPL_AUTO_WIFI && !seen &&
+                     pref != CPL_WIRELESS_STANDALONE && pref != CPL_WIRELESS_CARPLAY));
     struct cpl_auto_retry r = {CPL_AUTO_NONE,0,0};
     assert(cpl_retry_busy(&r,CPL_AUTO_WIFI,1000));
     assert(!cpl_retry_due(&r,CPL_AUTO_WIFI,5999));
