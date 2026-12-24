@@ -1828,8 +1828,11 @@ static void *worker(void *arg)
         pthread_mutex_lock(&g_lock);
         g_wireless = wireless_ctx;
         pthread_mutex_unlock(&g_lock);
-        cp_wireless_clear_manual_disconnect(wireless_ctx);
-        cp_wireless_page_phone(wireless_ctx, 1);
+        /* Explicit Connect alone clears suppression; automatic polling never
+         * forces a previously declined phone. */
+        if (start.target == CPL_AUTO_NONE)
+            cp_wireless_clear_manual_disconnect(wireless_ctx);
+        cp_wireless_page_phone(wireless_ctx, start.target == CPL_AUTO_NONE);
         status(CPL_MSG_WL_WAITING);
     } else {
         if (access(CPL_MIRROR_ON, F_OK) == 0)

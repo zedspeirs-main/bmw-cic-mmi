@@ -133,10 +133,23 @@ release the radio lease if AA becomes preferred. A session that has already
 seen a phone is not deliberately interrupted by this preference check.
 This does not detect an Android phone over Bluetooth, unify the two Bluetooth
 stacks, or guarantee an instantaneous handoff at the connection boundary.
+Bonded-phone discovery reuses the existing Classic Bluetooth HCI and iAP2
+SDP/RFCOMM implementation. Candidate selection now rotates through eligible
+bonded phones, independently of the retry counter. A failed HCI page
+(including command-status or local transport failure) backs off from 4 seconds
+to 30 seconds; retries do not force a manually suppressed peer. An outgoing
+bonded ACL that fails to establish RFCOMM within 45 seconds requests a normal
+HCI disconnect and only tries another peer after controller confirmation.
+An established RFCOMM session stops the scan; a late failure or extra ACL is
+not allowed to replace a connected peer. Suppression remains in-memory for
+the lifetime of the Bluetooth stack, not a cross-reboot phone blocklist.
+This is CarPlay's bonded-peer selection, not Android Auto service discovery;
+the AA stack and transport lease remain separate.
 Target QNX validation and iPhone end-to-end testing remain required.
 
-Host tests: `sh cpl/tests/run_cpl_radio_lease_tests.sh` and
-`sh cpl/tests/run_cpl_auto_policy_tests.sh`.
+Host tests: `sh cpl/tests/run_cpl_radio_lease_tests.sh`,
+`sh cpl/tests/run_cpl_auto_policy_tests.sh` and
+`sh cpl/tests/run_bt_page_policy_tests.sh` (fake HCI).
 
 
 Wireless CarPlay needs a USB Wi-Fi + Bluetooth dongle with the Realtek **RTL8821CU** chip. Tested: TP-Link Archer
