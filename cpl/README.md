@@ -145,11 +145,25 @@ not allowed to replace a connected peer. Suppression remains in-memory for
 the lifetime of the Bluetooth stack, not a cross-reboot phone blocklist.
 This is CarPlay's bonded-peer selection, not Android Auto service discovery;
 the AA stack and transport lease remain separate.
+
+The SDP client now has a reusable service probe for caller-supplied 128-bit
+UUIDs. Outgoing iAP2 discovery uses it to verify the exact iPhone service
+class and its RFCOMM channel in the same service record; unrelated or stale
+responses are never accepted as positive platform evidence. The probe
+supports continuation tokens (up to 4 requests / 1024 attribute bytes),
+rejects malformed, ambiguous or incomplete records, and retains the legacy
+client API for other callers. A positive service result is capability
+evidence, not authentication. Existing iAP2 and AirPlay authentication and
+incoming connection behavior are unchanged. A missing iAP2 service does not
+imply Android Auto; a future shared selector needs a verified AA-specific
+signal from the actual AA backend. The stricter outgoing SDP query still
+needs physical iPhone interoperability validation.
 Target QNX validation and iPhone end-to-end testing remain required.
 
 Host tests: `sh cpl/tests/run_cpl_radio_lease_tests.sh`,
 `sh cpl/tests/run_cpl_auto_policy_tests.sh` and
-`sh cpl/tests/run_bt_page_policy_tests.sh` (fake HCI).
+`sh cpl/tests/run_bt_page_policy_tests.sh` (fake HCI), and
+`sh cpl/tests/run_bt_sdp_probe_tests.sh` (service discovery).
 
 
 Wireless CarPlay needs a USB Wi-Fi + Bluetooth dongle with the Realtek **RTL8821CU** chip. Tested: TP-Link Archer

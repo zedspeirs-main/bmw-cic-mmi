@@ -128,6 +128,7 @@ struct bt_stack {
     uint16_t sdp_cid;
     uint16_t rfcomm_cid;
     uint16_t sdp_tid;
+    struct bt_sdp_probe sdp_probe;
     int target_rfcomm_ch;
     int64_t iap2_open_at; /* when to look for the phone's iAP2 service ourselves, 0: not */
     int iap2_open_tries;
@@ -469,7 +470,8 @@ static void on_l2cap_open(void *user, uint16_t lcid, uint16_t psm, int initiator
     if (psm == BT_L2CAP_PSM_SDP && initiator) {
         uint8_t req[64];
         bt->sdp_cid = lcid;
-        size_t n = bt_sdp_client_build_iap2_req(++bt->sdp_tid, req, sizeof(req));
+        bt_sdp_probe_init(&bt->sdp_probe, BT_UUID_IAP2_IPHONE);
+        size_t n = bt_sdp_probe_build(&bt->sdp_probe, ++bt->sdp_tid, req, sizeof(req));
         if (n > 0) {
             LOGI(TAG, "querying iPhone SDP for iAP2 RFCOMM channel");
             (void)bt_l2cap_send(bt->l2cap, lcid, req, n);
@@ -497,9 +499,16 @@ static void on_l2cap_data(void *user, uint16_t lcid, uint16_t psm, const uint8_t
 {
     struct bt_stack *bt = user;
     if (psm == BT_L2CAP_PSM_SDP) {
-        if (!bt->generic_service && lcid == bt->sdp_cid && len > 0 && data[0] == 0x07u) {
-            int ch = bt_sdp_client_parse_rfcomm_ch(data, len);
-            LOGI(TAG, "SDP client found iPhone iAP2 RFCOMM channel=%d", ch);
+        if (!bt->generic_service && lcid == bt->sdp_cid) {
+            int ch = bt_sdp_probe_feed(&bt->sdp_probe, data, len);
+            if (ch == BT_SDP_PROBE_STALE) return;
+            if (ch == BT_SDP_PROBE_MORE) {
+                uint8_t req[64];
+                size_t n = bt_sdp_probe_build(&bt->sdp_probe, ++bt->sdp_tid, req, sizeof(req));
+                if (n && !bt_l2cap_send(bt->l2cap, lcid, req, n)) return;
+                ch = BT_SDP_PROBE_ERROR;
+            }
+            LOGI(TAG, "SDP iAP2 service verification (positive RFCOMM channel): %d", ch);
             bt_l2cap_disconnect(bt->l2cap, lcid);
             bt->sdp_cid = 0;
             if (ch > 0 && !bt->rfcomm) { /* unless the phone opened its own meanwhile */
