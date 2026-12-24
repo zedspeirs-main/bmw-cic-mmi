@@ -7,3 +7,5 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 "$tmp/test"
 "${CXX:-c++}" -x c++ -std=c++98 -Wall -Wextra -Werror -pedantic test_cpl_auto_policy.c -o "$tmp/test-cpp"
 "$tmp/test-cpp"
+"${CC:-cc}" -std=c99 -Wall -Wextra -Werror -pedantic test_cpl_wireless_preference.c -o "$tmp/pref"
+"$tmp/pref"

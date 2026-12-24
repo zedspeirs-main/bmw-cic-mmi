@@ -97,17 +97,30 @@ hang) from the mere presence of the shared radio dongle:
 | --- | --- |
 | USB iPhone | USB; never fall back to wireless if the phone disappears |
 | RTL8821CU alone, AA radio directory absent | Wireless as before (standalone CarPlay) |
-| RTL8821CU alone, AA radio directory present/ambiguous | No automatic CarPlay start |
+| RTL8821CU alone, AA installed, AA auto-connect explicitly off, CarPlay bond file present | Wireless CarPlay eligible |
+| RTL8821CU alone, AA installed with auto-connect on/unknown, or no prior CarPlay enrollment | No automatic CarPlay start |
 | No eligible device | No automatic start |
+
+For co-installed AA 0.2.14 and CarPlay, the existing **Android Auto auto-connect**
+setting is the wireless preference: disable AA auto-connect in its menu, disconnect
+any active AA session, and enable CarPlay Auto-open after first pairing an iPhone
+manually. Re-enable AA auto-connect to make AA the automatic wireless preference
+again. Disconnect CarPlay before switching back. CarPlay only inspects metadata
+for the existing AA `autoconnect.off` marker and its own nonempty `bt_bonds.txt`;
+it never reads or alters AA bonds, writes the AA setting, or exports link keys.
+The enrollment hint is not proof of an iPhone being present or of a valid bond;
+the normal CarPlay authentication still applies. Invalid or ambiguous file
+ownership/permissions fall back to AA-first.
 
 The selected transport is pinned through the queued HMI request and checked
 again at worker startup. Manual Connect retains existing transport detection
-subject to the shared lease. A user Disconnect or disabling auto-open cancels
-a queued automatic request. This is intentionally conservative: it does not
-yet choose the wireless platform based on the last paired phone, coordinate
-older non-cooperating builds, or arbitrate every display/audio route. A wired
-iPhone may be refused if Android Auto already owns the radio; the two plugins
-do not preempt each other. Do not install during a projection session.
+subject to the shared lease. When the radio or another projection is busy,
+a fresh automatic connection waits at five-second intervals for up to 30 seconds,
+without counting busy as a failed phone session. Disconnect, disabling auto-open,
+or losing the selected eligibility cancels that wait. This is intentionally
+conservative: it does not identify which wireless phone is nearby, preempt an
+active session, coordinate older non-cooperating builds, or arbitrate every
+display/audio route. Do not install during a projection session.
 Target QNX validation and iPhone end-to-end testing remain required.
 
 Host tests: `sh cpl/tests/run_cpl_radio_lease_tests.sh` and

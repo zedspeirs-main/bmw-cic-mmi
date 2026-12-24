@@ -62,6 +62,7 @@
 #include "cpl_paths.h"
 #include "cpl_radio_lease.h"
 #include "cpl_auto_policy.h"
+#include "cpl_wireless_preference.h"
 #include "dsp_hooks.h"
 #include "file_writer.h"
 #include "input_latency.h"
@@ -1514,19 +1515,13 @@ static void cpu_log(const struct cpu_mark *a, const struct cpu_mark *b)
 /* ---------------- worker ---------------- */
 int cicplay_stopping(void);
 static void on_usb_restart(int up);
-/* The same intent is used from the HMI event through worker execution.
- * AA's directory is installer-owned: an inaccessible/invalid path counts
- * as managed, never as permission to auto-start on the shared dongle. */
-static int aa_radio_managed(void)
-{
-    struct stat s;
-    if (lstat(CPL_AA_RADIO_DIR, &s) == 0) return 1;
-    return errno != ENOENT;
-}
+/* Use the deployed AA preference without reading or changing its bonds.
+ * A later disappearance of the OFF marker invalidates a queued Wi-Fi start. */
 int cicplay_auto_target(void)
 {
     return cpl_auto_select(cp_usb_qnx_apple_present(), cp_usb_qnx_dead(),
-                           cp_rtl_qnx_present(), aa_radio_managed());
+                           cp_rtl_qnx_present(),
+                           cpl_wireless_preference(CPL_AA_RADIO_DIR, CPL_STATE_DIR));
 }
 struct cpl_start_args { int lease, target; };
 static void *worker(void *arg)
