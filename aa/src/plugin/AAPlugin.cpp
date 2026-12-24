@@ -328,6 +328,11 @@ static volatile int g_aa_polling = 0;
 static volatile int g_live_disp = 0;      /* AA video on screen */
 static volatile int g_live_user = 0;      /* user wants AA on screen */
 #include "aa_resume.h"
+#include "aa_native_overlay.h"
+static AaNativeOverlay g_native_overlay;
+static volatile int g_native_watch = 0;
+static int g_native_last_app = -2;
+static void native_overlay_tick();
 static AaResume g_resume;                /* HMI thread only; no static constructor */
 static volatile unsigned g_display_serial = 0; // incremented only after native player confirms start
 static volatile unsigned g_resume_serial = 0; /* Connect retry generation, HMI writes */
@@ -390,8 +395,11 @@ static void key_sample(int focus, const KeyMap* map) {
     }
     if (!focus) {
         /* Only an actual TerminalUI key may resume an interrupted display. */
-        if ((valid & (1u << 11)) && g_aa_polling && !g_user_off && g_resume.key()) {
-            g_live_user = g_resume.desired; ++g_resume_serial; alog("key -> resume AA display"); return;
+        unsigned key = values[11] & 0xffff;
+        int press = ((valid & (1u << 12)) && values[12]) || key == 13 || key == 14;
+        native_overlay_tick();
+        if ((valid & (1u << 11)) && press && g_aa_polling && !g_user_off && g_resume.key()) {
+            g_live_user = g_resume.effective(); ++g_resume_serial; alog("key -> resume AA display"); return;
         }
         aa_forward_key(values, valid);
         return;
@@ -399,9 +407,10 @@ static void key_sample(int focus, const KeyMap* map) {
     /* Parameter 4 is a bool in the shared CIC CarPlay Map implementation.
        A repeated gained event is not a loss, and unknown events do not toggle. */
     int gained = (valid & (1u << 4)) ? (values[4] != 0) : -1;
+    native_overlay_tick();
     alog_val("AA focus gained (-1 unknown)", gained);
     if (g_aa_polling && !g_user_off && g_resume.focus(gained)) {
-        g_live_user = g_resume.desired;
+        g_live_user = g_resume.effective();
         if (g_live_user) ++g_resume_serial;
         alog(g_live_user ? "focus back -> resume AA display" : "focus lost -> leave AA display");
     }
@@ -423,9 +432,10 @@ static bool onVisible(void*, const KeyMap& map) {
                 visible = reinterpret_cast<const unsigned char*>(container)[4] != 0;
         }
     }
+    native_overlay_tick();
     alog_val("AA page visible (-1 unknown)", visible);
     if (g_aa_polling && !g_user_off && g_resume.visibility(visible)) {
-        g_live_user = g_resume.desired;
+        g_live_user = g_resume.effective();
         if (g_live_user) ++g_resume_serial;
         alog(g_live_user ? "visible -> resume AA display" : "hidden -> leave AA display");
     }
@@ -834,17 +844,66 @@ static void menu_hold(long now) {
     if (!g_menu_hidden || !g_menu_hold_on || !g_lmgr_show || now - g_menu_last < 500) return;
     g_menu_last = now; int cids[1] = {28}; g_lmgr_show(cids, 1, 0); g_menu_reasserts++;
 }
-static void menu_restore() {
+static void menu_restore(int native_owns = 0) {
     if (!g_menu_hidden) return;
     g_menu_hidden = 0;
     if (g_menu_idx >= 0 && g_iba_mgr) {
         unsigned long* vt = *(unsigned long**)g_iba_mgr;
         typedef void (*SetAlpha)(void*, unsigned, unsigned);
-        ((SetAlpha)vt[14])(g_iba_mgr, (unsigned)g_menu_idx, g_menu_saved); g_menu_idx = -1;
+        if (!native_owns) ((SetAlpha)vt[14])(g_iba_mgr, (unsigned)g_menu_idx, g_menu_saved);
+        else if (vt[14] == iba_a(0x08af0210UL) && vt[15] == iba_a(0x08af0278UL) &&
+                 menu_find_layer() == g_menu_idx) {
+            typedef int (*GetAlpha)(void*, unsigned, unsigned char*);
+            unsigned char alpha = 255;
+            if (((GetAlpha)vt[15])(g_iba_mgr, (unsigned)g_menu_idx, &alpha) && alpha == 0)
+                ((SetAlpha)vt[14])(g_iba_mgr, (unsigned)g_menu_idx, g_menu_saved);
+        }
+        g_menu_idx = -1;
     }
     LmgrShow f = lmgr_show_fn();
-    if (f && g_menu_hold_on) { int cids[1] = {256}; f(cids, 1, 0); }
+    if (f && g_menu_hold_on && !native_owns) { int cids[1] = {256}; f(cids, 1, 0); }
     g_menu_reasserts = 0; g_menu_last = 0; g_menu_hold_on = 0;
+}
+/* Same app-manager identity and parking IDs as the sibling CarPlay camera
+ * guard for B1107-501-1121A E60 LCI. Other profiles are deliberately not
+ * guessed. Existing IBA profile signatures + the runtime vtable must match. */
+static int native_app_id() {
+    if (!g_iba_profile || !str_eq(g_iba_profile->name, "B1107-501-1121A (E60 LCI)")) return -1;
+    static int checked = 0;
+    if (!checked) {
+        void* self = dlopen(0, 2);
+        unsigned long* vt = self ? (unsigned long*)dlsym(self, "_ZTV22CHmiApplicationManager") : 0;
+        checked = vt && (unsigned long)vt + 8 == 0x091e01b4UL ? 1 : -1;
+        alog_val("AA native app observer", checked);
+    }
+    if (checked != 1) return -1;
+    g_native_watch = 1;
+    const volatile unsigned long* m = (const volatile unsigned long*)0x092dff88UL;
+    if (m[0] != 0x091e01b4UL) return -1;
+    return (int)m[15];
+}
+static void native_overlay_tick() {
+    if (pthread_self() != g_hmi_tid || !g_aa_polling || g_user_off || g_resume.cancelled) return;
+    int app = native_app_id();
+    if (app != g_native_last_app) {
+        g_native_last_app = app;
+        if (g_logs) alog_val("AA native active app", app);
+    }
+    int event = g_native_overlay.observe(app, (g_live_disp || g_resume.returning) && g_resume.effective(),
+                                         (unsigned long)mono_ms());
+    if (event == AA_OVERLAY_ENTER) {
+        g_resume.native_hold();
+        g_live_user = 0;
+        /* Restore just our menu alpha; never send a layer list over PDC. */
+        if (g_iba_mgr && pthread_self() == g_iba_tid) menu_restore(1);
+        alog("native parking view -> yield AA display");
+    } else if (event == AA_OVERLAY_RETURN || event == AA_OVERLAY_LEAVE) {
+        g_resume.native_end(event == AA_OVERLAY_RETURN);
+        g_live_user = g_resume.effective();
+        if (g_live_user) ++g_resume_serial;
+        alog(event == AA_OVERLAY_RETURN ? "native view ended -> resume AA"
+                                        : "native view ended outside original app -> no forced return");
+    }
 }
 /* Geometry hold + fade-in (HMI thread, every auto_tick ~250 ms while the layer is on).
  * Car finding: right after StartVideo the DVD service sets the sink rectangles back to
@@ -921,7 +980,7 @@ static void iba_do(bmw::PluginApp* app, int stopping) {
     if (op == IBA_STOP && !iba_route_ours(app)) return;
     if (op == IBA_STOP && g_iba_layer) {
         if (!iba_before("hide layer26")) return;
-        menu_restore();
+        menu_restore(g_resume.native_blocked);
         typedef void (*Enable)(int); ((Enable)iba_a(kLayerHelper))(0); g_iba_layer = 0;
         unsigned long* vt = *(unsigned long**)g_iba_mgr;
         typedef void (*SetAlpha)(void*, unsigned, unsigned);
@@ -1046,6 +1105,7 @@ static void aux_cb(void* epoch, int, void* runnable) {
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
         if(g_app&&g_pair_active)pair_refresh(g_app);
 #endif
+        native_overlay_tick();
         if (g_aux_job_connect) {
             g_aux_job_connect = 0;
             if (g_app && autoconnect_ready()) { alog("autoconnect"); onConnect(g_app, *reinterpret_cast<const bmw::Parcel*>(g_aux_parcel)); }
@@ -1095,7 +1155,7 @@ static volatile int g_aux_stop = 0;
 static int g_aux_tid = 0, g_aux_tid_ok = 0;
 static void* aux_thread(void*) {
     struct timespec t = {0, 100000000};
-    long start = mono_ms(), last_try = 0; int disp = 0;
+    long start = mono_ms(), last_try = 0, last_overlay = 0; int disp = 0;
     while (!g_aux_stop && g_app) {
         nanosleep(&t, 0);
         if (g_aux_stop) break;
@@ -1107,6 +1167,9 @@ static void* aux_thread(void*) {
         if(g_pair_active)aux_queue();
 #endif
         long now = mono_ms();
+        if (g_aa_polling && g_native_watch && (unsigned long)(now-last_overlay) >= 250UL) {
+            last_overlay = now; aux_queue();
+        }
         if (now - start >= 10000 && now - last_try >= 2000 && autoconnect_ready()) {
             last_try = now; g_aux_job_connect = 1; aux_queue();
         }
@@ -1188,10 +1251,25 @@ static void auto_tick(bmw::PluginApp* app) {
     int background = g_auto_command_background;
     pthread_mutex_unlock(g_auto_mtx);
     NativeBackend b(app); long now = mono_ms();
+    native_overlay_tick();
     if (abort) { g_auto_player.phase = AUTO_BLOCKED; auto_publish("CIC not responding; restart the CIC."); }
     else {
-        if (command == 1) { g_auto_background_stop = 0; g_auto_player.begin(b, 0, now); }
-        else if (command == 4) { g_auto_background_stop = background; g_auto_player.stop(b, now); }
+        if (command == 1 && g_live_user && !g_resume.native_blocked) {
+            /* A long parking view may have exhausted the old close deadline.
+             * Retry only its normal ownership-checked close once, never force
+             * a new route over held resources or a failed sink restore. */
+            int retry_close = g_native_overlay.take_close_retry();
+            if (retry_close && g_auto_player.phase == AUTO_BLOCKED && b.held() &&
+                !g_iba_restore_failed && !g_iba_suspended) {
+                g_auto_background_stop = 1; g_auto_player.stop(b, now);
+            } else {
+                g_auto_background_stop = 0; g_auto_player.begin(b, 0, now);
+            }
+        } else if (command == 4) {
+            g_auto_background_stop = background; g_auto_player.stop(b, now);
+        } else if (g_resume.native_blocked && g_auto_player.active() && g_auto_player.phase != AUTO_STOPPING) {
+            g_auto_background_stop = 1; g_auto_player.stop(b, now);
+        }
         if (g_live_user || g_auto_player.phase == AUTO_STOPPING) g_auto_player.tick(b, now);
     }
     /* Do not reassert video above a native interruption while teardown runs. */
@@ -1363,9 +1441,11 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
     location_activate(app);
     keys_install();
     if (g_aa_polling) {             /* AA running in background -> bring it back */
-        g_resume.begin();
+        if (g_resume.native_blocked) return true;
+        g_resume.begin(); g_native_overlay.reset();
         if (g_live_disp) g_resume.display_started();
         g_live_user = 1; ++g_resume_serial;
+        native_overlay_tick();
         if (g_aa_proj && !g_aa_proj() && g_aa_project) g_aa_project();
         /* Poll thread retries a rejected start until the old worker has closed. */
         return true;
@@ -1418,8 +1498,9 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
             rc == 2 ? (g_lang==AAP_HU ? "Másik kapcsolat aktív" : "Projection busy") : "Error starting AA");
         return true;
     }
-    g_resume.begin(); g_live_user = 1; g_aa_polling = 1;
-    if (spawn(&aa_poll_thread) != 0) { if (g_aa_cancel_pending) g_aa_cancel_pending(); g_resume.cancel(); g_live_user = 0; g_aa_polling = 0; ui(app, MODEL_STATUS, "Error creating thread"); return true; }
+    g_resume.begin(); g_native_overlay.reset(); g_live_user = 1; g_aa_polling = 1;
+    native_overlay_tick();
+    if (spawn(&aa_poll_thread) != 0) { if (g_aa_cancel_pending) g_aa_cancel_pending(); g_resume.cancel(); g_native_overlay.reset(); g_live_user = 0; g_aa_polling = 0; ui(app, MODEL_STATUS, "Error creating thread"); return true; }
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
     ui(app, MODEL_STATUS, transport_ready()&&transport_mode()!=1?"Starting automatic connection...":"Connect the phone via USB...");
 #else
@@ -1493,7 +1574,7 @@ static bool onDisconnect(void*, const bmw::Parcel&) {
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
     pair_abort();
 #endif
-    g_resume.cancel(); g_live_user = 0;
+    g_resume.cancel(); g_native_overlay.reset(); g_live_user = 0;
     if (g_aa_busy && g_aa_busy()) {
         /* Bootstrap has no GAL channel yet: never queue a ByeBye for a later session. */
         if (g_aa_cancel_pending && g_aa_cancel_pending()) alog("Wireless bootstrap cancelled");
@@ -1904,6 +1985,8 @@ extern "C" void* aap_create(bmw::IDispatcher& dispatcher, const char* name,
     g_hmi_tid = pthread_self();
     g_ui_ready = (pthread_mutex_init(g_ui_mtx, 0) == 0);
     g_app = app;
+    g_native_last_app = -2;
+    g_native_overlay.reset();
     auto_runtime_init();
     iba_capture_pu();     /* HMI ProcUnit of the loading thread, for native calls */
     full_files(screen_mode() == MODE_FULL);          /* Full screen files match the stored mode */

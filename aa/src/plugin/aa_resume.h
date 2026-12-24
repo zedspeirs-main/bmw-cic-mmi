@@ -5,12 +5,12 @@
  * Explicit focus (parameter 4) and visibility (parameter 23) are separate.
  * Unknown/duplicate notifications never toggle display demand. */
 struct AaResume {
-    int desired, interrupted, hidden, armed, returning, cancelled;
+    int desired, interrupted, hidden, armed, returning, cancelled, native_blocked;
     void begin() {
-        desired = 1; interrupted = hidden = armed = returning = cancelled = 0;
+        desired = 1; interrupted = hidden = armed = returning = cancelled = native_blocked = 0;
     }
     void cancel() {
-        desired = 0; interrupted = hidden = armed = returning = 0; cancelled = 1;
+        desired = 0; interrupted = hidden = armed = returning = native_blocked = 0; cancelled = 1;
     }
     void display_started() {
         if (desired && !cancelled) { armed = 1; returning = 0; }
@@ -20,7 +20,7 @@ struct AaResume {
         desired = 0; interrupted = 1; returning = 0; return true;
     }
     bool resume() {
-        if (!armed || cancelled || hidden || !interrupted) return false;
+        if (!armed || cancelled || hidden || native_blocked || !interrupted) return false;
         desired = 1; interrupted = 0; returning = 1; return true;
     }
     bool focus(int gained) {
@@ -32,6 +32,15 @@ struct AaResume {
         if (!visible) { hidden = 1; return pause(); }
         int was_hidden = hidden; hidden = 0;
         return was_hidden ? resume() : false;
+    }
+    bool effective() const { return desired && !cancelled && !native_blocked; }
+    void native_hold() { native_blocked = 1; pause(); }
+    void native_end(bool same_app) {
+        native_blocked = 0;
+        /* A verified return to the original application can land on its
+         * Connect page rather than TerminalUI. This is the one exception
+         * to the explicit hidden flag; never use a timeout alone. */
+        if (same_app && interrupted && !cancelled) { hidden = 0; resume(); }
     }
     bool key() { return resume(); } // genuine key on the visible TerminalUI
 };
