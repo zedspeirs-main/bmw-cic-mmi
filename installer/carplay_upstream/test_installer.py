@@ -1,0 +1,105 @@
+"""Simulate installer admission/rollback with a fake QNX filesystem.
+
+Uses real package files but never executes any SH4 binary, mounts a live
+filesystem, or uses a real MFi identity. This is not a QNX target test.
+"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = (HERE / "install.sh").read_text()
+
+def test(zip_path):
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        usb=root/"usb"
+        usb.mkdir()
+        with zipfile.ZipFile(zip_path) as z:
+            z.extractall(usb)
+        aap=root/"flash/Hmi/data/ro/Plugins/AAP"
+        aap.mkdir(parents=True)
+        aah=root/"hbdebug/aap"
+        aah.mkdir(parents=True)
+        cph=root/"hbdebug/cpl"
+        cpl=aap.parent/"CPL"
+        pkg=usb/"BMWS"
+        for name,src in (("AAPlugin.so","AA-217.so"),("AAPlugin.xml","AA-OLD.xml"),("AAPlugin.manifest","AA.manifest")):
+            shutil.copyfile(pkg/src,aap/name)
+        for f in (pkg/"AA-RUNTIME").iterdir(): shutil.copyfile(f,aah/f.name)
+        aa_original=(aap/"AAPlugin.so").read_bytes()
+        xml_original=(aap/"AAPlugin.xml").read_bytes()
+        (aah/"radio").mkdir()
+        for name in ("backend21.on","ready211.on"):
+            (aah/"radio"/name).touch()
+        bin=root/"bin"
+        bin.mkdir()
+        for name,content in {"mount":"#!/bin/sh\nexit 0\n","sync":"#!/bin/sh\nexit 0\n",
+                             "df":"#!/bin/sh\necho 'disk 32768 32000 768 98% /fake'\n"}.items():
+            f=bin/name; f.write_text(content); f.chmod(0o755)
+        # Exact rewrite of every device/root path; no production test flags.
+        src=SCRIPT.replace("/fs/usb0",str(usb)).replace("/mnt/EFS_RO",str(root/"flash")).replace("/mnt/hbdebug",str(root/"hbdebug")).replace("/mnt/hbuser",str(root/"hbuser")).replace("/tmp/cpl_dspload",str(root/"helper")).replace("/bin/ksh","/bin/bash")
+        src=src.replace("PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:", "PATH="+str(bin)+":/bin:/usr/bin:")
+        driver=root/"install.sh"
+        driver.write_text(src)
+        def run(mode,expected,marker):
+            r=subprocess.run(["bash",str(driver),mode],capture_output=True,text=True)
+            assert r.returncode==expected and marker in r.stdout,(mode,r.returncode,r.stdout,r.stderr)
+            assert (aap/"AAPlugin.so").read_bytes()==aa_original
+            return r.stdout
+        run("INSTALL",1,"DISABLE_AA_AUTOCONNECT")
+        assert not cph.exists()
+        (aah/"radio/autoconnect.off").touch()
+        run("INSTALL",1,"ADD_AUTHORIZED_MFI_PAIR")
+        assert not cph.exists()
+        # Synthetic placeholders only to exercise presence checks. Never
+        # place these in a shipped package or run them against a phone.
+        (usb/"MFI").mkdir()
+        for name in ("certificate.p7b","identity.pk8"):
+            (usb/"MFI"/name).write_text("TEST ONLY")
+        run("CHECK",0,"PREFLIGHT=PASS")
+        assert not cph.exists()
+        # Replace the upstream shell with the simulator, preserving its
+        # expected byte length so the size gate still runs.
+        size=(pkg/"cpl.sh").stat().st_size
+        fake=f"""#!/bin/bash
+set -e
+mkdir -p '{cph}/mfi' '{cpl}'
+cp '{usb}/CPL/'CPPlugin.so '{usb}/CPL/'CPPlugin.manifest '{cpl}/'
+cp '{usb}/CPL/'CPPlugin.xml '{usb}/CPL/'libcicplay.so '{usb}/CPL/'cicaalive '{usb}/CPL/'dspload '{usb}/CPL/'auxsrc '{cph}/'
+cp '{usb}/MFI/'* '{cph}/mfi/'
+touch '{cph}/autostart.off'
+echo test > '{cph}/dvd_dm642_cpl.bin'
+touch "$CPL_DEFER_REBOOT"
+[ ! -f '{root}/fail' ] || exit 86
+exit 0
+"""
+        assert len(fake)<size
+        (pkg/"cpl.sh").write_bytes(fake.encode()+b"\n"+b"#"*(size-len(fake)-1))
+        run("INSTALL",0,"INSTALL_RESULT=PASS")
+        assert (aap/"AAPlugin.xml").read_bytes()==(pkg/"AA-NEW.xml").read_bytes()
+        assert (cpl/"CPPlugin.so").exists()
+        run("INSTALL",1,"ROLLBACK_FIRST")
+        run("ROLLBACK",0,"ROLLBACK_RESULT=PASS")
+        assert not (cpl/"CPPlugin.so").exists()
+        assert (aap/"AAPlugin.xml").read_bytes()==xml_original
+        assert (cph/"mfi/identity.pk8").exists()
+        # Simulated upstream error after flash write must restore.
+        (root/"fail").touch()
+        run("INSTALL",1,"EMERGENCY_ROLLBACK=PASS")
+        assert not (cpl/"CPPlugin.so").exists()
+        assert not (usb/"BMWS.REBOOT").exists()
+        assert (aap/"AAPlugin.xml").read_bytes()==xml_original
+        (root/"fail").unlink()
+        # Truncated payload rejected before any further flash writes.
+        f=usb/"CPL/CPPlugin.so"
+        f.write_bytes(f.read_bytes()[:-1])
+        run("INSTALL",1,"PAYLOAD_SIZE:CPL/CPPlugin.so")
+        assert not (cpl/"CPPlugin.so").exists()
+        print("PASS: auto-off, MFi gate, read-only check, install, exact AA preservation, retry refusal, rollback, failure recovery, truncation")
+if __name__=="__main__":
+    test(Path(sys.argv[1]))

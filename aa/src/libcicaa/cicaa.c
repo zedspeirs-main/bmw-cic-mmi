@@ -23,6 +23,8 @@
 #include <sys/stat.h>
 #include <pthread.h>
 #include "aa_core.h"
+#include "../../../shared/projection_claim.h"
+#include "../../../shared/projection_probe_window.h"
 #include "aa_usb.h"
 #ifndef CICAA_SDK_FREE
 #include "cic_entropy.h"
@@ -42,20 +44,22 @@ static char g_status[128] = "not started";
 static char g_result[192] = "";
 static volatile int g_busy = 0;
 static int g_logon = 0;
+static int g_projection_claim = -1;
+static pthread_mutex_t g_start_lock=PTHREAD_MUTEX_INITIALIZER;
 #ifdef CICAA_EXPERIMENTAL_RADIO
 /* Same in-process AA state/APIs for USB and wireless; never run both. */
 struct radio_request {
-    int control,projection,entropy,source,provider,automatic,mode;
+    int control,projection,entropy,source,provider,automatic,mode,background;
     struct aa_radio_launch_config config;
 };
 static int g_launch_uncertain; /* refuse future radio starts after uncertain cleanup */
-static pthread_mutex_t g_start_lock=PTHREAD_MUTEX_INITIALIZER;
 static int g_radio_selected,g_radio_cancel,g_radio_pending;
 static struct aa_radio_runtime g_radio;
 static int g_auto_handoff;
-static int g_auto_monitor,g_auto_mode,g_auto_switch;
+static int g_auto_monitor,g_auto_mode,g_auto_switch,g_auto_background,g_auto_yield_other;
 static unsigned long g_auto_switch_at;
-static struct aa_connection_switch g_auto_usb;
+static struct aa_connection_switch g_auto_usb,g_other_usb;
+static struct aa_other_hold g_other_hold; /* g_start_lock */
 int cicaa_input(int kind,int code,int value);
 static unsigned long connection_ms(void)
 {
@@ -74,6 +78,40 @@ int cicaa_auto_handoff_pending(void)
     int p;pthread_mutex_lock(&g_start_lock);p=!g_busy&&g_auto_handoff&&!g_launch_uncertain;pthread_mutex_unlock(&g_start_lock);
     return p;
 }
+int cicaa_auto_admission_wait(void)
+{
+    int wait;
+    pthread_mutex_lock(&g_start_lock);
+    wait=aa_other_hold_wait(&g_other_hold,connection_ms());
+    pthread_mutex_unlock(&g_start_lock);
+    return wait;
+}
+/* Do not release the shared claim until all transport cleanup completes.
+ * The bounded retry gap gives CarPlay's existing watcher time to admit
+ * the wired iPhone; this is not a message to or a start of CarPlay. */
+static void yield_other_phone(void)
+{
+    pthread_mutex_lock(&g_start_lock);
+    if(!g_radio_cancel&&!g_launch_uncertain){
+        g_other_hold.since=connection_ms();g_other_hold.active=1;
+        snprintf(g_result,sizeof g_result,"iPhone detected; waiting for CarPlay");
+    }
+    pthread_mutex_unlock(&g_start_lock);
+}
+/* Offer CarPlay a bounded admission opportunity only after a natural
+ * AA wireless bootstrap timeout and complete child cleanup. No active
+ * projection is interrupted. The current AA claim is still held here. */
+static void yield_wireless_probe(void)
+{
+    pthread_mutex_lock(&g_start_lock);
+    if(!g_radio_cancel&&!g_launch_uncertain&&g_projection_claim>=0&&
+       mmi_dual_probe_enabled(AAP_DIR "/radio","/mnt/hbdebug/cpl","/mnt/hbdebug/cpl/state")&&
+       mmi_window_open(MMI_CP_WINDOW_NAME)){
+        g_other_hold.since=connection_ms();g_other_hold.active=1;
+        snprintf(g_result,sizeof g_result,"Waiting for wireless CarPlay discovery");
+    }
+    pthread_mutex_unlock(&g_start_lock);
+}
 static int radio_guard(void *unused)
 {
     int allowed,pending;(void)unused;
@@ -82,7 +120,11 @@ static int radio_guard(void *unused)
     pthread_mutex_unlock(&g_start_lock);
     if(allowed&&g_auto_monitor&&g_auto_mode==AA_MODE_AUTO){
         unsigned long now=connection_ms();
-        if(!g_auto_switch&&aa_connection_usb_due(&g_auto_usb,g_auto_mode,aa_usb_inventory_snapshot(),now)){
+        int devices=aa_usb_inventory_snapshot();
+        if(!g_auto_switch && aa_other_usb_due(&g_other_usb,g_auto_mode,devices,g_auto_background,pending,now))
+            g_auto_yield_other=1;
+        if(g_auto_yield_other)return 0;
+        if(!g_auto_switch&&aa_connection_usb_due(&g_auto_usb,g_auto_mode,devices,now)){
             g_auto_switch=1;g_auto_switch_at=now;
             /* No GAL channel during bootstrap. Established phone gets a
              * best-effort graceful ByeBye before bounded transport revocation. */
@@ -99,14 +141,19 @@ static void radio_pending_done(void)
 #endif
 static void worker_done(void)
 {
-#ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_lock(&g_start_lock);
-    g_radio_selected=g_radio_cancel=g_radio_pending=0;
-#endif
-    g_busy=0;
 #ifdef CICAA_EXPERIMENTAL_RADIO
-    pthread_mutex_unlock(&g_start_lock);
+    g_radio_selected=g_radio_cancel=g_radio_pending=0;
+    /* A child may still hold the radio. Keep admission blocked until reboot. */
+    if(!g_launch_uncertain)
 #endif
+    {
+        if(mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&g_projection_claim)!=MMI_CLAIM_OK)
+            snprintf(g_result,sizeof g_result,"Projection cleanup uncertain; restart required");
+    }
+    aa_projection_evidence_set(MMI_UNKNOWN, MMI_IDLE);
+    g_busy=0;
+    pthread_mutex_unlock(&g_start_lock);
 }
 
 static double now_s(void)
@@ -194,7 +241,8 @@ static void *worker(void *arg)
 #ifdef CICAA_EXPERIMENTAL_RADIO
     struct radio_request *radio=arg;
     int auto_wired=0;
-    g_auto_monitor=g_auto_switch=0;g_auto_usb.seen=0;
+    g_auto_monitor=g_auto_switch=g_auto_yield_other=g_auto_background=0;
+    g_auto_usb.seen=g_other_usb.seen=0;
 #else
     (void)arg;
 #endif
@@ -222,9 +270,9 @@ static void *worker(void *arg)
 #ifdef CICAA_EXPERIMENTAL_RADIO
     if(radio&&radio->automatic){
         int devices=AA_DEVICE_UNKNOWN,path;
-        g_auto_mode=radio->mode;
+        g_auto_mode=radio->mode;g_auto_background=radio->background;
         if(!aa_usb_inventory_begin(lg)){g_auto_monitor=1;devices=aa_usb_inventory_snapshot();}
-        path=aa_connection_select(radio->mode,devices);
+        path=aa_connection_select_intent(radio->mode,devices,radio->background);
         pthread_mutex_lock(&g_start_lock);
         if(g_radio_cancel)path=AA_PATH_WAIT;
         if(path==AA_PATH_USB){g_radio_selected=g_radio_pending=0;}
@@ -233,9 +281,11 @@ static void *worker(void *arg)
             aa_usb_close();g_auto_monitor=0;auto_wired=radio->mode==AA_MODE_AUTO;
             free(radio);radio=0;
         }else if(path==AA_PATH_WAIT){
+            int other=aa_other_phone(radio->mode,devices,radio->background);
             aa_usb_close();g_auto_monitor=0;free(radio);
             st("Waiting for phone or wireless adapter...");
             snprintf(g_result,sizeof g_result,"No eligible transport");
+            if(other)yield_other_phone();
             goto worker_finish;
         }
     }
@@ -243,6 +293,7 @@ static void *worker(void *arg)
         enum aa_wl_error err=AA_WL_CONFIG;
         struct aa_radio_launch child;
         int endpoints[3],started=0;
+        aa_projection_evidence_set(MMI_WIFI, MMI_WAITING);
         child.pid=-1;child.watchdog=-1;child.failure_stage=0;child.failure_errno=0;
         if(radio->provider){
             radio_trace(RADIO_TRACE_H,0,0);radio_trace(RADIO_TRACE_S,0,0);radio_trace(RADIO_TRACE_P,0,0);
@@ -260,7 +311,7 @@ static void *worker(void *arg)
                                  120000,radio_guard,0,&t,&err)){
             snprintf(g_result,sizeof g_result,"Wireless bootstrap failed (%d)",(int)err);
             st("Wireless connection failed");
-        }else{
+        }else if(!g_auto_yield_other){
             radio_pending_done();
             stage=aa_session(&t,&pki,lg,st,sum,sizeof sum);
             snprintf(g_result,sizeof g_result,"stage %d/7: %s",stage,sum);
@@ -283,11 +334,15 @@ launch_failed:
         st("Wireless connection failed");
 launch_done:
         if(g_auto_monitor){aa_usb_close();g_auto_monitor=0;}
-        if(radio->automatic&&g_auto_switch)request_handoff();
+        if(g_auto_yield_other)yield_other_phone();
+        else if(radio->automatic&&g_auto_switch)request_handoff();
+        else if(radio->background&&radio->mode==AA_MODE_AUTO&&err==AA_WL_TIMEOUT)
+            yield_wireless_probe();
         free(radio);
     }else
 #endif
     {
+    aa_projection_evidence_set(MMI_USB, MMI_WAITING);
     st("Waiting for phone on USB...");
     /* 30 s instead of 120 s: a Connect without phone used to stay armed for two minutes
        and then connected by surprise when the phone was plugged in later. */
@@ -324,21 +379,31 @@ static int start_worker(void *arg)
     pthread_attr_t a;
     pthread_t t;
     int attr_ok,rc;
-#ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_lock(&g_start_lock);
-#endif
 #ifdef CICAA_EXPERIMENTAL_RADIO
-    if(arg&&g_launch_uncertain){pthread_mutex_unlock(&g_start_lock);return -1;}
+    if(g_launch_uncertain){pthread_mutex_unlock(&g_start_lock);return -1;}
+    if(arg && ((struct radio_request*)arg)->background &&
+       aa_other_hold_wait(&g_other_hold,connection_ms())){
+        pthread_mutex_unlock(&g_start_lock);return 3;
+    }
 #endif
     if (g_busy) {
-#ifdef CICAA_EXPERIMENTAL_RADIO
         pthread_mutex_unlock(&g_start_lock);
-#endif
         return 1;
     }
+    rc=mmi_claim_acquire(MMI_PROJECTION_CLAIM_NAME,&g_projection_claim);
+    if(rc!=MMI_CLAIM_OK){
+        pthread_mutex_unlock(&g_start_lock);
+        return rc==MMI_CLAIM_BUSY ? 2 : -1;
+    }
 #ifdef CICAA_EXPERIMENTAL_RADIO
+    /* Manual AA or the expiry of its own retry gap wins only after taking
+     * the projection claim. Never clear a window while CP owns the radio. */
+    mmi_window_close(MMI_CP_WINDOW_NAME);
+    g_other_hold.active=0;
     g_radio_selected=g_radio_pending=arg!=0;g_radio_cancel=0;g_auto_handoff=0;
 #endif
+    aa_projection_evidence_set(MMI_UNKNOWN, MMI_WAITING);
     g_busy = 1;
     g_result[0] = 0;
     snprintf(g_status, sizeof g_status, "starting...");
@@ -349,19 +414,17 @@ static int start_worker(void *arg)
     if(!rc)rc=pthread_create(&t,&a,worker,arg);
     if(attr_ok)pthread_attr_destroy(&a);
     if(rc) {
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&g_projection_claim);
+        aa_projection_evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
 #ifdef CICAA_EXPERIMENTAL_RADIO
         g_radio_selected=g_radio_pending=g_radio_cancel=0;
+#endif
         snprintf(g_status, sizeof g_status, "error creating thread");
         pthread_mutex_unlock(&g_start_lock);
-#else
-        snprintf(g_status, sizeof g_status, "error creating thread");
-#endif
         return -1;
     }
-#ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_unlock(&g_start_lock);
-#endif
     return 0;
 }
 int cicaa_start(void){return start_worker(0);}
@@ -396,17 +459,22 @@ int cicaa_start_wireless_system(const char *const args[11])
     rc=start_worker(r);if(rc)free(r);
     return rc;
 }
-int cicaa_start_auto(const char *const args[11],int mode)
+int cicaa_start_auto_intent(const char *const args[11],int mode,int background)
 {
     struct radio_request *r;int rc;
-    if(mode<AA_MODE_AUTO||mode>AA_MODE_WIRELESS)return -1;
+    if(mode<AA_MODE_AUTO||mode>AA_MODE_WIRELESS||(background!=0&&background!=1))return -1;
     if(mode==AA_MODE_USB)return cicaa_start();
     r=calloc(1,sizeof(*r));if(!r)return -1;
     if(aa_radio_launch_config_init(&r->config,args)){free(r);return -1;}
-    r->provider=1;r->automatic=1;r->mode=mode;
+    r->provider=1;r->automatic=1;r->mode=mode;r->background=background&&mode==AA_MODE_AUTO;
     r->source=r->control=r->projection=r->entropy=-1;
     rc=start_worker(r);if(rc)free(r);
     return rc;
+}
+int cicaa_start_auto(const char *const args[11],int mode)
+{
+    /* Legacy callers retain the original behavior. */
+    return cicaa_start_auto_intent(args,mode,0);
 }
 int cicaa_cancel_wireless_pending(void)
 {
@@ -421,9 +489,5 @@ int cicaa_cancel_wireless_pending(void)
 const char *cicaa_status(void) { return g_status; }
 const char *cicaa_result(void) { return g_result; }
 int cicaa_busy(void) {
-#ifdef CICAA_EXPERIMENTAL_RADIO
     int busy;pthread_mutex_lock(&g_start_lock);busy=g_busy;pthread_mutex_unlock(&g_start_lock);return busy;
-#else
-    return g_busy;
-#endif
 }

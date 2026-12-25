@@ -22,6 +22,12 @@ int cicaa_start_wireless_system(const char *const args[11]);
  * only. Caller retries after worker AND native display resources are released.
  * Auto handoffs are requested by cable events, not by an elapsed retry timer. */
 int cicaa_start_auto(const char *const args[11],int mode);
+/* Optional matched HMI API. background=1 only for actual autoconnect.
+ * A known wired iPhone without an Android candidate may defer an unstarted
+ * AA automatic connection. Return 3 = bounded defer; manual starts exempt.
+ * Call the wait probe before scheduling another automatic attempt. */
+int cicaa_start_auto_intent(const char *const args[11],int mode,int background);
+int cicaa_auto_admission_wait(void);
 int cicaa_auto_handoff_pending(void);
 /* Cancels only pending wireless bootstrap; returns 1 if requested.
  * Established sessions retain the existing cicaa_input(ByeBye) path. */

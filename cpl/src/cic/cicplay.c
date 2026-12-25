@@ -60,6 +60,11 @@
 #include "cp_mfi.h"
 #include "cpl_messages.h"
 #include "cpl_paths.h"
+#include "cpl_radio_lease.h"
+#include "../../../shared/projection_evidence.h"
+#include "../../../shared/projection_claim.h"
+#include "cpl_auto_policy.h"
+#include "cpl_wireless_preference.h"
 #include "dsp_hooks.h"
 #include "file_writer.h"
 #include "input_latency.h"
@@ -82,6 +87,41 @@
 #define TAG "cicplay"
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Separate short-lived lock: callbacks and HMI can read this even
+ * while the session worker is waiting on the network or closing media. */
+static pthread_mutex_t g_evidence_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_evidence = MMI_EVIDENCE(MMI_CP, MMI_UNKNOWN, MMI_IDLE);
+static void evidence_set(int transport, int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    g_evidence = MMI_EVIDENCE(MMI_CP, transport, phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+static void evidence_phase(int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    if (MMI_PHASE(g_evidence) != MMI_IDLE &&
+        MMI_PHASE(g_evidence) != MMI_CLOSING)
+        g_evidence = MMI_EVIDENCE(MMI_CP, MMI_TRANSPORT(g_evidence), phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+static void evidence_video(int phase)
+{
+    pthread_mutex_lock(&g_evidence_lock);
+    if (MMI_PHASE(g_evidence) >= MMI_SESSION &&
+        MMI_PHASE(g_evidence) < (unsigned)phase)
+        g_evidence = MMI_EVIDENCE(MMI_CP, MMI_TRANSPORT(g_evidence), phase);
+    pthread_mutex_unlock(&g_evidence_lock);
+}
+unsigned cicplay_session_evidence(void)
+{
+    unsigned v;
+    pthread_mutex_lock(&g_evidence_lock);
+    v = g_evidence;
+    pthread_mutex_unlock(&g_evidence_lock);
+    return v;
+}
+
 static char g_status[128] = "not started";
 static char g_result[192] = "";
 static volatile int g_busy = 0;
@@ -118,6 +158,7 @@ static struct iap2_client *g_iap2 = NULL;
 static int g_wireless_mode = 0;
 static struct cp_wireless *g_wireless = NULL;
 static struct cp_stream *g_pending_bt_stream = NULL;
+static struct mmi_idle_probe g_idle_probe; /* g_lock */
 static char g_bt_peer[24] = "";
 static volatile int g_bt_drop_req = 0;
 
@@ -470,8 +511,10 @@ static void on_video_config(void *user, int stream_type, enum airplay_video_code
     s->video_cfg_len = len;
     int rc = s->video && !g_mirror_live ? video_configure(s->video, VIDEO_H264, record, len) : 0;
     pthread_mutex_unlock(&g_video_lock);
-    if (rc == 0)
+    if (rc == 0) {
         g_video_ready = 1;
+        evidence_video(MMI_SCREEN_READY);
+    }
 }
 
 /* Main screen receive thread scheduling, applied before each frame. At flat priority 11, decrypting heavy
@@ -557,6 +600,7 @@ static void on_video_frame(void *user, int stream_type, const uint8_t *data, siz
     if (s->video && !g_mirror_live)   /* under the lock: on_mirror_stream switches the owner under it */
         video_frame_length4(s->video, data, len);
     pthread_mutex_unlock(&g_video_lock);
+    if (data && len) evidence_video(MMI_VIDEO);
 }
 
 /* ---------------- screen mirroring callbacks (ap_mirror.h; mirror.on) ---------------- */
@@ -1088,6 +1132,15 @@ static void on_session_state(void *user, enum airplay_state state)
                                         CPL_MSG_STATE_RUNNING, CPL_MSG_STATE_DISCONNECTED};
     (void)user;
     g_state = state;
+    switch (state) {
+    case AIRPLAY_STATE_CONNECTED: evidence_phase(MMI_LINK); break;
+    case AIRPLAY_STATE_VERIFIED:
+    case AIRPLAY_STATE_SETUP: evidence_phase(MMI_PROTOCOL); break;
+    case AIRPLAY_STATE_ACTIVE: evidence_phase(MMI_SESSION); break;
+    case AIRPLAY_STATE_LISTENING:
+    case AIRPLAY_STATE_DISCONNECTED: evidence_phase(MMI_WAITING); break;
+    default: break;
+    }
     if (state != AIRPLAY_STATE_LISTENING) {
         g_start_sent_ms = 0;   /* the phone came: no connect timeout while it stays */
         g_phone_came = 1;
@@ -1177,6 +1230,11 @@ static void on_wl_rfcomm_ready(void *user, struct cp_stream *stream, const char 
     struct cp_stream *old = NULL;
     (void)user;
     pthread_mutex_lock(&g_lock);
+    if(!mmi_idle_probe_peer(&g_idle_probe)){
+        pthread_mutex_unlock(&g_lock);
+        if(stream)stream->close(stream);
+        return;
+    }
     old = g_pending_bt_stream;
     g_pending_bt_stream = stream;
     snprintf(g_bt_peer, sizeof(g_bt_peer), "%s", peer_mac ? peer_mac : "");
@@ -1197,6 +1255,9 @@ static void on_wl_rfcomm_closed(void *user, const char *peer_mac)
 static void on_wl_sta_authorized(void *user, const uint8_t sta_mac[6])
 {
     (void)user;
+    pthread_mutex_lock(&g_lock);
+    mmi_idle_probe_peer(&g_idle_probe);
+    pthread_mutex_unlock(&g_lock);
     LOGI(TAG, "wireless STA %02x:%02x:%02x:%02x:%02x:%02x authorized on 5 GHz AP",
          sta_mac[0], sta_mac[1], sta_mac[2], sta_mac[3], sta_mac[4], sta_mac[5]);
     status(CPL_MSG_WL_JOINED);
@@ -1512,6 +1573,15 @@ static void cpu_log(const struct cpu_mark *a, const struct cpu_mark *b)
 /* ---------------- worker ---------------- */
 int cicplay_stopping(void);
 static void on_usb_restart(int up);
+/* Use the deployed AA preference without reading or changing its bonds.
+ * A later disappearance of the OFF marker invalidates a queued Wi-Fi start. */
+int cicplay_auto_target(void)
+{
+    return cpl_auto_select(cp_usb_qnx_apple_present(), cp_usb_qnx_dead(),
+                           cp_rtl_qnx_present(),
+                           cpl_wireless_preference_window(CPL_AA_RADIO_DIR, CPL_DIR, CPL_STATE_DIR));
+}
+struct cpl_start_args { int lease, target, projection_claim, handoff; };
 static void *worker(void *arg)
 {
     struct session s;
@@ -1521,9 +1591,12 @@ static void *worker(void *arg)
     struct cp_wireless *wireless_ctx = NULL;
     struct iap2_client *iap2 = NULL;
     int usb_open = 0, input_running = 0, wireless = 0;
+    struct cpl_start_args start = *(struct cpl_start_args *)arg;
+    int radio_lease = start.lease;
+    int projection_claim = start.projection_claim;
     pthread_t input_tid;
     sigset_t set;
-    (void)arg;
+    free(arg);
     memset(&s, 0, sizeof(s));
     memset(&usb, 0, sizeof(usb));
 
@@ -1552,6 +1625,20 @@ static void *worker(void *arg)
          * it runs at the priority of the HMI thread that called cicplay_start. */
         LOGI(TAG, "worker priority %d (policy %d), inherited by the receive threads", sp.sched_priority,
              policy);
+    }
+    /* The lease was already taken by the HMI start API before it could
+     * launch its HMI/DSP poller. Recheck the selected transport after
+     * thread scheduling; never silently fall back to another transport. */
+    if (start.target != CPL_AUTO_NONE &&
+        !cpl_auto_matches(start.target, cicplay_auto_target())) {
+        snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
+        status(CPL_MSG_AUTO_TARGET_GONE);
+        cpl_radio_lease_release(&radio_lease);
+        if(start.handoff)mmi_window_close(MMI_CP_WINDOW_NAME);
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
+        evidence_set(MMI_UNKNOWN, MMI_IDLE);
+        g_busy = 0;
+        return NULL;
     }
     cp_net_quick_ack = access(CPL_DELACK_ON, F_OK) == 0   ? CP_NET_ACK_LWIP
                        : access(CPL_ACKALL_ON, F_OK) == 0 ? CP_NET_ACK_EACH
@@ -1677,9 +1764,13 @@ static void *worker(void *arg)
         LOGI(TAG, "drive side offered as %s%s", v ? "RHD" : "LHD", f ? " (" CPL_DRIVE_TXT ")" : "");
     }
     /* A hung USB (the cable's session ended that way) is put right by the wired open, never by the wireless one. */
-    wireless = !cp_usb_qnx_dead() && !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400);
+    wireless = start.target == CPL_AUTO_WIFI ||
+        (start.target == CPL_AUTO_NONE && !cp_usb_qnx_dead() &&
+         !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400));
     pthread_mutex_lock(&g_lock);
     g_wireless_mode = wireless;
+    mmi_idle_probe_begin(&g_idle_probe,start.handoff,(unsigned long)mono_ms());
+    evidence_set(wireless ? MMI_WIFI : MMI_USB, MMI_WAITING);
     g_bt_peer[0] = '\0';
     pthread_mutex_unlock(&g_lock);
     g_bt_drop_req = 0;
@@ -1801,8 +1892,11 @@ static void *worker(void *arg)
         pthread_mutex_lock(&g_lock);
         g_wireless = wireless_ctx;
         pthread_mutex_unlock(&g_lock);
-        cp_wireless_clear_manual_disconnect(wireless_ctx);
-        cp_wireless_page_phone(wireless_ctx, 1);
+        /* Explicit Connect alone clears suppression; automatic polling never
+         * forces a previously declined phone. */
+        if (start.target == CPL_AUTO_NONE)
+            cp_wireless_clear_manual_disconnect(wireless_ctx);
+        cp_wireless_page_phone(wireless_ctx, start.target == CPL_AUTO_NONE);
         status(CPL_MSG_WL_WAITING);
     } else {
         if (access(CPL_MIRROR_ON, F_OK) == 0)
@@ -1848,10 +1942,47 @@ static void *worker(void *arg)
     struct timespec last_idr = {0, 0};
     int voice_was = 0, conn_was = 0, prompt_was = 0, pconn_was = 0, il_was_active = 0;
     struct cpu_mark cpu_a;
+    /* While waiting for the first phone, release the shared radio if AA
+     * becomes the preferred transport again. No active-session preemption. */
+    long long next_preference_check = mono_ms();
+    pthread_mutex_lock(&g_lock);
+    g_idle_probe.since=(unsigned long)next_preference_check;
+    pthread_mutex_unlock(&g_lock);
     cpu_read(&cpu_a);
     while (!g_stop && !g_closed) {
         struct timespec now;
         worker_wait(200);
+        if(start.handoff){
+            int idle;
+            int pref=cpl_wireless_preference(CPL_AA_RADIO_DIR,CPL_STATE_DIR);
+            pthread_mutex_lock(&g_lock);
+            if(pref==CPL_WIRELESS_CARPLAY||pref==CPL_WIRELESS_STANDALONE)g_idle_probe.enabled=0;
+            idle=mmi_idle_probe_expire(&g_idle_probe,(unsigned long)mono_ms(),g_phone_came);
+            pthread_mutex_unlock(&g_lock);
+            if(idle){
+                snprintf(g_result,sizeof(g_result),"%s",CPL_MSG_AUTO_TARGET_GONE);
+                LOGI(TAG,"CarPlay discovery window idle: returning admission to AA");
+                break;
+            }
+        }
+        if (start.target == CPL_AUTO_WIFI && !g_phone_came &&
+            mono_ms() >= next_preference_check) {
+            next_preference_check = mono_ms() + 1000;
+            if (cpl_auto_idle_revoke(start.target, g_phone_came,
+                    cpl_wireless_preference_window(CPL_AA_RADIO_DIR, CPL_DIR, CPL_STATE_DIR))) {
+                /* A callback may have accepted a phone while checking files. */
+                int idle;
+                pthread_mutex_lock(&g_lock);
+                idle=!g_phone_came&&!g_idle_probe.peer;
+                if(idle&&start.handoff)g_idle_probe.closed=1;
+                pthread_mutex_unlock(&g_lock);
+                if (idle) {
+                    snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
+                    LOGI(TAG, "idle automatic wireless listener: AA preference restored");
+                    break;
+                }
+            }
+        }
         if (wireless && wireless_ctx) {
             struct cp_stream *bt_stream = NULL;
             pthread_mutex_lock(&g_lock);
@@ -1975,6 +2106,7 @@ static void *worker(void *arg)
     }
 
 stop:
+    evidence_phase(MMI_CLOSING);
     if (input_running)
         input_stop(input_tid);
     il_end(il_now_us());
@@ -2023,6 +2155,7 @@ stop:
         airplay_stop(airplay);
     }
 out:
+    evidence_phase(MMI_CLOSING);
     /* After airplay_stop: no callback can reach the voice streams any more. */
     voice_stop();
     g_voice_conn = 0;
@@ -2047,33 +2180,86 @@ out:
     g_state = AIRPLAY_STATE_LISTENING;
     if (!g_result[0])
         snprintf(g_result, sizeof(g_result), "%s", g_stop ? CPL_MSG_RESULT_STOPPED : CPL_MSG_RESULT_ENDED);
+    cpl_radio_lease_release(&radio_lease);
+    if(start.handoff)mmi_window_close(MMI_CP_WINDOW_NAME);
+    if(mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim)!=MMI_CLAIM_OK)
+        snprintf(g_result,sizeof g_result,"Projection cleanup uncertain; restart required");
     LOGI(TAG, "RESULT %s", g_result);
     status(CPL_MSG_SESSION_ENDED);
+    evidence_set(MMI_UNKNOWN, MMI_IDLE);
     g_busy = 0;
     return NULL;
 }
 
 /* ---------------- exported API (CPPlugin, dlsym) ---------------- */
-int cicplay_start(void)
+static int cicplay_start_mode(int target)
 {
     pthread_attr_t a;
     pthread_t t;
-    if (g_busy)
-        return 1;
+    struct cpl_start_args *start;
+    int lease = -1, projection_claim = -1, err;
+    if (target != CPL_AUTO_NONE &&
+        !cpl_auto_matches(target, cicplay_auto_target()))
+        return CPL_START_TARGET_GONE;
+    pthread_mutex_lock(&g_lock);
+    if (g_busy) {
+        pthread_mutex_unlock(&g_lock);
+        return CPL_START_ALREADY;
+    }
+    err=mmi_claim_acquire(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
+    if(err!=MMI_CLAIM_OK){
+        pthread_mutex_unlock(&g_lock);
+        return err==MMI_CLAIM_BUSY ? CPL_START_RADIO_BUSY : -1;
+    }
+    /* Acquire before returning success to the HMI: no refused connection
+     * may launch its aux/DSP poller. The worker takes ownership of the fd. */
+    if (cpl_radio_lease_acquire(CPL_AA_RADIO_DIR, &lease) == CPL_RADIO_LEASE_REFUSED) {
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
+        pthread_mutex_unlock(&g_lock);
+        return CPL_START_RADIO_BUSY;
+    }
+    start = malloc(sizeof(*start));
+    if (!start) {
+        cpl_radio_lease_release(&lease);
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
+        pthread_mutex_unlock(&g_lock);
+        return -1;
+    }
+    start->lease = lease;
+    start->projection_claim = projection_claim;
+    start->target = target;
+    start->handoff = target==CPL_AUTO_WIFI &&
+        cpl_wireless_preference_window(CPL_AA_RADIO_DIR,CPL_DIR,CPL_STATE_DIR)==CPL_WIRELESS_HANDOFF;
+    evidence_set(MMI_UNKNOWN, MMI_WAITING);
     g_busy = 1;
     g_stop = 0;
     g_closed = 0;
     g_result[0] = 0;
     snprintf(g_status, sizeof(g_status), "starting...");
-    pthread_attr_init(&a);
-    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&a, 512 * 1024);
-    if (pthread_create(&t, &a, worker, NULL) != 0) {
+    err = pthread_attr_init(&a);
+    if (!err) {
+        err = pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        if (!err) err = pthread_attr_setstacksize(&a, 512 * 1024);
+        if (!err) err = pthread_create(&t, &a, worker, start);
+        pthread_attr_destroy(&a);
+    }
+    if (err) {
+        free(start);
+        cpl_radio_lease_release(&lease);
+        mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
+        evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
         snprintf(g_status, sizeof(g_status), "error creating thread");
-        return -1;
     }
-    return 0;
+    pthread_mutex_unlock(&g_lock);
+    return err ? -1 : CPL_START_OK;
+}
+int cicplay_start(void) { return cicplay_start_mode(CPL_AUTO_NONE); }
+int cicplay_start_auto(int target)
+{
+    if (target != CPL_AUTO_USB && target != CPL_AUTO_WIFI)
+        return CPL_START_TARGET_GONE;
+    return cicplay_start_mode(target);
 }
 
 int cicplay_busy(void) { return g_busy; }

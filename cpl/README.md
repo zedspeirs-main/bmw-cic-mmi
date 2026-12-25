@@ -78,6 +78,94 @@ If your HmiMain or DSP image is not listed:
 
 ## Wireless
 
+### Shared radio with Android Auto (development)
+
+When the Android Auto 0.2.x radio directory is installed, the updated CarPlay
+worker must hold both byte-range locks in
+`/mnt/hbdebug/aap/radio/owner.lock` before USB probing or media initialization.
+It releases its lease after session cleanup. An active Android Auto supervisor,
+provider or pairing process causes CarPlay to decline the connection rather
+than take the adapter. The lock file is never removed. When the Android Auto
+radio directory is absent, standalone CarPlay behavior is unchanged.
+
+The start API acquires the lease before returning success to the HMI; a
+refused request does not start the HMI session poller or its DSP preflight.
+Auto-open also distinguishes an actual Apple USB device (or known wired USB
+hang) from the mere presence of the shared radio dongle:
+
+| Observed hardware | CarPlay auto-open eligibility |
+| --- | --- |
+| USB iPhone | USB; never fall back to wireless if the phone disappears |
+| RTL8821CU alone, AA radio directory absent | Wireless as before (standalone CarPlay) |
+| RTL8821CU alone, AA installed, AA auto-connect explicitly off, CarPlay bond file present | Wireless CarPlay eligible |
+| RTL8821CU alone, AA installed with auto-connect on/unknown, or no prior CarPlay enrollment | No automatic CarPlay start |
+| No eligible device | No automatic start |
+
+For co-installed AA 0.2.14 and CarPlay, the existing **Android Auto auto-connect**
+setting is the wireless preference: disable AA auto-connect in its menu, disconnect
+any active AA session, and enable CarPlay Auto-open after first pairing an iPhone
+manually. Re-enable AA auto-connect to make AA the automatic wireless preference
+again. Disconnect CarPlay before switching back. CarPlay only inspects metadata
+for the existing AA `autoconnect.off` marker and its own nonempty `bt_bonds.txt`;
+it never reads or alters AA bonds, writes the AA setting, or exports link keys.
+The enrollment hint is not proof of an iPhone being present or of a valid bond;
+the normal CarPlay authentication still applies. Invalid or ambiguous file
+ownership/permissions fall back to AA-first.
+
+The selected transport is pinned through the queued HMI request and checked
+again at worker startup. Manual Connect retains existing transport detection
+subject to the shared lease. When the radio or another projection is busy,
+a fresh automatic connection waits at five-second intervals for up to 30 seconds,
+without counting busy as a failed phone session. Disconnect, disabling auto-open,
+or losing the selected eligibility cancels that wait. This is intentionally
+conservative: it does not identify which wireless phone is nearby, preempt an
+active session, coordinate older non-cooperating builds, or arbitrate every
+display/audio route. Do not install during a projection session.
+Automatic wireless CarPlay now waits for the receiver's video-ready signal
+before the HMI starts auxsrc, links/reboots the media DSP, or probes decoder 3.
+If no video becomes ready, that HMI media takeover and its DSP-release helper
+are skipped. The wireless radio and native receiver still initialize and use
+the existing bonded-phone paging/connection machinery; this is not a passive
+Bluetooth scan. Manual and USB connections keep immediate media preparation.
+While the automatic wireless listener has not accepted an AirPlay connection,
+it rechecks the AA preference once per second and stops its own listener to
+release the radio lease if AA becomes preferred. A session that has already
+seen a phone is not deliberately interrupted by this preference check.
+This does not detect an Android phone over Bluetooth, unify the two Bluetooth
+stacks, or guarantee an instantaneous handoff at the connection boundary.
+Bonded-phone discovery reuses the existing Classic Bluetooth HCI and iAP2
+SDP/RFCOMM implementation. Candidate selection now rotates through eligible
+bonded phones, independently of the retry counter. A failed HCI page
+(including command-status or local transport failure) backs off from 4 seconds
+to 30 seconds; retries do not force a manually suppressed peer. An outgoing
+bonded ACL that fails to establish RFCOMM within 45 seconds requests a normal
+HCI disconnect and only tries another peer after controller confirmation.
+An established RFCOMM session stops the scan; a late failure or extra ACL is
+not allowed to replace a connected peer. Suppression remains in-memory for
+the lifetime of the Bluetooth stack, not a cross-reboot phone blocklist.
+This is CarPlay's bonded-peer selection, not Android Auto service discovery;
+the AA stack and transport lease remain separate.
+
+The SDP client now has a reusable service probe for caller-supplied 128-bit
+UUIDs. Outgoing iAP2 discovery uses it to verify the exact iPhone service
+class and its RFCOMM channel in the same service record; unrelated or stale
+responses are never accepted as positive platform evidence. The probe
+supports continuation tokens (up to 4 requests / 1024 attribute bytes),
+rejects malformed, ambiguous or incomplete records, and retains the legacy
+client API for other callers. A positive service result is capability
+evidence, not authentication. Existing iAP2 and AirPlay authentication and
+incoming connection behavior are unchanged. A missing iAP2 service does not
+imply Android Auto; a future shared selector needs a verified AA-specific
+signal from the actual AA backend. The stricter outgoing SDP query still
+needs physical iPhone interoperability validation.
+Target QNX validation and iPhone end-to-end testing remain required.
+
+Host tests: `sh cpl/tests/run_cpl_radio_lease_tests.sh`,
+`sh cpl/tests/run_cpl_auto_policy_tests.sh` and
+`sh cpl/tests/run_bt_page_policy_tests.sh` (fake HCI), and
+`sh cpl/tests/run_bt_sdp_probe_tests.sh` (service discovery).
+
+
 Wireless CarPlay needs a USB Wi-Fi + Bluetooth dongle with the Realtek **RTL8821CU** chip. Tested: TP-Link Archer
 T2UB Nano. Other RTL8821CU Wi-Fi + Bluetooth dongles should work but are untested. Dongles with other Realtek chips
 (RTL8811CU, RTL8812BU, RTL8188 and so on) are not supported.
@@ -154,3 +242,77 @@ Noncommercial 1.0.0, `src/dsp/LICENSE.md`). The third-party components are in `.
   pairing (`src/airplay/ap_pairing.c`, `ap_crypto.c`), the timing channel (`ap_ntp.c`), the audio streams
   (`ap_audio.c`), the receiver identity (`ap_identity.c`) and the local MFi authentication (`src/mfi/mfi_local.c`)
   follow its implementation.
+
+### Shared projection evidence (development API)
+
+The optional native exports `cicaa_session_evidence()` and
+`cicplay_session_evidence()` return a versioned unsigned 32-bit snapshot
+(`shared/projection_evidence.h`): platform, selected transport and session
+phase. An absent export is unknown, not evidence for the other platform.
+The AA source reports matched protocol version, encrypted service discovery,
+video start and accepted video messages; CarPlay reports pair-verify,
+RECORD, accepted screen configuration and received main-screen frames.
+The screen/video phases are milestones, not proof of currently visible
+pixels. Native overlays, audio ownership and display focus are distinct.
+AA's optional TLS certificate verification is not a device identity guarantee.
+
+The shared selector returns no platform until protocol evidence exists,
+and explicitly returns conflict if both backends report protocol evidence.
+This selector is not a new HMI dispatcher or mutual exclusion mechanism;
+the existing leases and route checks remain required. Do not start a second
+backend to manufacture evidence while another owns the radio. A selected
+transport during WAITING is not a connected phone. Closing/disconnected
+sessions are not eligible. Older installed binaries without the optional
+exports are unchanged; in particular this source change is not a rebuilt
+0.2.14 AA release. Host contract test:
+`sh cpl/tests/run_projection_evidence_tests.sh`.
+
+### Cross-backend admission and compact status
+
+Both rebuilt backends acquire the same RAM-backed named shared-memory
+object with `O_CREAT|O_EXCL` before accepting a session start. This is an
+atomic cooperative admission check even if the DSOs share HmiMain's PID,
+where POSIX record locks cannot distinguish their threads. AA releases it
+after transport/child cleanup; CarPlay releases it after backend cleanup.
+A refused CarPlay start enters its existing bounded busy-retry path; AA
+returns a distinct busy code. The independent radio lease and HMI
+display/audio ownership checks remain necessary. The admission gate does
+not reserve HMI routes after the backend ends, and does not apply to
+legacy binaries or independent radio pairing utilities.
+
+An abandoned object is deliberately never stolen after a crash or
+uncertain cleanup; a full CIC reboot is the recovery. The target's
+`shm_open(O_EXCL)` and `shm_unlink` semantics must be checked on QNX
+6.3.2 before enabling a joint release. Both updated backends must be
+installed together for the new gate to cover both platforms. This does
+not implement automatic wireless platform discovery or switch preference
+away from the existing configured policy.
+
+When logging is off, the English and Hungarian HMI display a compact
+session/transport status from the optional evidence export. Older
+backends, other languages, enabled diagnostics, and terminal results
+retain existing behavior. Host contract and concurrency test:
+`sh cpl/tests/run_projection_claim_tests.sh`.
+
+### Deferred transport changes and legacy AA protection
+
+The automatic CarPlay watcher retains a newly eligible USB/Wi-Fi target
+while the previous session or its HMI player is still closing. It does
+not interrupt a running session. An arrival is consumed only when
+posted, admitted to the existing bounded busy-retry path, rejected
+terminally, duplicated on the active transport, or made ineligible;
+the disconnect/unplug gate still suppresses the previous transport.
+
+Both manual Connect and the actual delayed automatic HMI job now check
+for a foreign live-video reader before starting the backend or
+installing session hooks. This is a conservative compatibility guard
+for the deployed AA 0.2.14 radio/runtime and later HMI-only updates:
+absence of a live video reader is **not** proof that a legacy AA
+backend has ended. Cooperative projection claims, radio leases and
+ownership checks are still required. No forced session preemption or
+automatic cross-platform wireless selection is added.
+
+Host tests: `sh cpl/tests/run_cpl_auto_policy_tests.sh`.
+CarPlay policy, Bluetooth, lease, claim and evidence tests plus the
+32-bit HMI declaration syntax check run in the CarPlay host CI workflow.
+These are not a QNX target build or in-car validation.

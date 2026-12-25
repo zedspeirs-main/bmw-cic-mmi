@@ -1,0 +1,36 @@
+BMWS CIC – első közös telepítő, kísérleti 0.3.0-alpha
+======================================================
+KIZÁRÓLAG fejlesztői próba. Nem kész wireless vagy automatikus
+platformváltási kiadás. A gyári CIC-funkciókat nem módosítja
+szándékosan; a CarPlay forrása a 2026.12.19-pr2 upstream kiadás.
+Az AA 0.2.16 vagy 0.2.17 binárisa, rádiója és párosításai megmaradnak.
+CarPlay külön menüpontként települ; az AA megjelenített neve Android Auto.
+
+A telepítés ELŐFELTÉTELEI:
+- Saját, jogszerűen használható CarPlay hitelesítőanyag:
+  MFI/certificate.p7b és MFI/identity.pk8 a pendrive gyökerében.
+  A ZIP nem tartalmazza ezeket; nélkülük a telepítő nem ír a CIC-re.
+  A fájlokat ne töltsd fel nyilvánosan és ne küldd el a naplókkal.
+- A működő AA menüben kapcsold KI az automatikus csatlakozást, válaszd
+  a Leválasztást, húzd ki a telefont és a TP-Link rádióadaptert.
+  A CarPlay automatikus indítása is ki lesz kapcsolva.
+- Csak álló autóban, stabil tápellátással; tiszta FAT32 pendrive.
+  Kicsomagolás a gyökérbe, a fenti két saját fájl elhelyezése.
+- MMIMODE.TXT = INSTALL (alapértelmezett). Kesztyűtartó USB-be,
+  szükség esetén CIC újraindítása. A sikeres telepítő egyszer rebootol.
+  Írás közben ne húzd ki a pendrive-ot és ne szakítsd meg a tápot.
+- CICBOOT.TXT: INSTALL_RESULT=PASS, WRAPPER_EXIT=0,
+  AUTO_REBOOT=REQUESTED. CPLINSTALL.TXT az upstream rész naplója.
+
+Első próba: csak vezetékes CarPlay; AA legyen leválasztva, a rádióadapter
+ne legyen csatlakoztatva. A két menüből egyszerre ne induljon kapcsolat.
+Az eredeti binárisban a közös rádiófoglalás még nincs implementálva.
+Az MFi fájlok meglétét ellenőrzi, iPhone-elfogadást nem tud garantálni.
+
+Visszaállítás: ugyanez a csomag, akár friss pendrive, MMIMODE.TXT =
+ROLLBACK. A saját CarPlay flash plugint eltávolítja, a régi AA XML-t
+visszaállítja, a CarPlay HDD fájlokat és hitelesítőanyagot megtartja.
+Már létező idegen CarPlay telepítést nem ír felül.
+Hiba vagy megszakadt telepítés után előbb ROLLBACK; ne telepíts rá vakon.
+Az eredeti AA és CP licencek, illetve notice-ok mellékelve vannak.
+A teljes csomag még nincs autóban ellenőrizve.

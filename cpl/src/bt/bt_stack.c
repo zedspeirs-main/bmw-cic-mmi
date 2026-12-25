@@ -2,6 +2,7 @@
  * Minimal Classic BR/EDR Bluetooth stack (HCI + SSP + L2CAP + SDP + RFCOMM).
  */
 #include "bt_stack.h"
+#include "bt_page_policy.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -18,7 +19,7 @@
 
 #define TAG "bt-stack"
 
-#define BT_MAX_BONDS 16
+#define BT_MAX_BONDS ((int)BT_PAGE_MAX_PEERS)
 #define BT_ACL_REASS_MAX 2048
 #define RETIRED_MAX 64
 
@@ -74,9 +75,7 @@ static const uint8_t CARPLAY_EIR_UUID_LE[16] = {
 #define IAP2_OPEN_AFTER_MS 3000
 #define IAP2_OPEN_AGAIN_MS 5000
 #define IAP2_OPEN_TRIES 4
-#define PAGE_AGAIN_MS 4000      /* a call that failed is made again: the first PAGE_OFTEN times after this, then */
-#define PAGE_SELDOM_MS 30000    /* after this. The phone may be away, or still hold a link that we lost. */
-#define PAGE_OFTEN 8
+#define PAGE_BOOTSTRAP_MS 45000 /* bonded outgoing link must establish RFCOMM */
 
 struct bt_bond {
     uint8_t addr[6]; /* MSB first (AA:BB:CC:DD:EE:FF) */
@@ -129,11 +128,15 @@ struct bt_stack {
     uint16_t sdp_cid;
     uint16_t rfcomm_cid;
     uint16_t sdp_tid;
+    struct bt_sdp_probe sdp_probe;
     int target_rfcomm_ch;
     int64_t iap2_open_at; /* when to look for the phone's iAP2 service ourselves, 0: not */
     int iap2_open_tries;
     int64_t page_at; /* when to call the phone again, 0: not */
-    int page_fails, page_force;
+    struct bt_page_policy page_policy;
+    int page_enabled; /* retries allowed until RFCOMM succeeds or caller stops */
+    int64_t page_bootstrap_at; /* deadline for outgoing bonded bootstrap */
+    uint8_t page_peer[6]; /* address for the outstanding outgoing request */
 
     /* Held for all of the above: the event and ACL threads, and whoever writes to the RFCOMM stream. Recursive: an
      * incoming frame's answer is sent from inside its handler. It also keeps ACL writes one at a time. */
@@ -439,6 +442,9 @@ static void on_rfcomm_ready(void *user, struct cp_stream *stream)
     if (!service_peer_ready(bt))
         return;
     bt->rfcomm_handed_out = 1;
+    bt->page_enabled = 0;
+    bt->page_bootstrap_at = 0;
+    bt_page_reset(&bt->page_policy);
     if (bt->generic_service)
         bt->service_used = 1;
     bt->iap2_open_at = 0;
@@ -464,7 +470,8 @@ static void on_l2cap_open(void *user, uint16_t lcid, uint16_t psm, int initiator
     if (psm == BT_L2CAP_PSM_SDP && initiator) {
         uint8_t req[64];
         bt->sdp_cid = lcid;
-        size_t n = bt_sdp_client_build_iap2_req(++bt->sdp_tid, req, sizeof(req));
+        bt_sdp_probe_init(&bt->sdp_probe, BT_UUID_IAP2_IPHONE);
+        size_t n = bt_sdp_probe_build(&bt->sdp_probe, ++bt->sdp_tid, req, sizeof(req));
         if (n > 0) {
             LOGI(TAG, "querying iPhone SDP for iAP2 RFCOMM channel");
             (void)bt_l2cap_send(bt->l2cap, lcid, req, n);
@@ -492,9 +499,16 @@ static void on_l2cap_data(void *user, uint16_t lcid, uint16_t psm, const uint8_t
 {
     struct bt_stack *bt = user;
     if (psm == BT_L2CAP_PSM_SDP) {
-        if (!bt->generic_service && lcid == bt->sdp_cid && len > 0 && data[0] == 0x07u) {
-            int ch = bt_sdp_client_parse_rfcomm_ch(data, len);
-            LOGI(TAG, "SDP client found iPhone iAP2 RFCOMM channel=%d", ch);
+        if (!bt->generic_service && lcid == bt->sdp_cid) {
+            int ch = bt_sdp_probe_feed(&bt->sdp_probe, data, len);
+            if (ch == BT_SDP_PROBE_STALE) return;
+            if (ch == BT_SDP_PROBE_MORE) {
+                uint8_t req[64];
+                size_t n = bt_sdp_probe_build(&bt->sdp_probe, ++bt->sdp_tid, req, sizeof(req));
+                if (n && !bt_l2cap_send(bt->l2cap, lcid, req, n)) return;
+                ch = BT_SDP_PROBE_ERROR;
+            }
+            LOGI(TAG, "SDP iAP2 service verification (positive RFCOMM channel): %d", ch);
             bt_l2cap_disconnect(bt->l2cap, lcid);
             bt->sdp_cid = 0;
             if (ch > 0 && !bt->rfcomm) { /* unless the phone opened its own meanwhile */
@@ -541,6 +555,7 @@ static void reset_link_state(struct bt_stack *bt)
     bt->authenticated = bt->encrypted = 0;
     bt->paging = 0;
     bt->outgoing = 0;
+    bt->page_bootstrap_at = 0;
     bt->acl_handle = 0;
     bt->sdp_cid = 0;
     bt->rfcomm_cid = 0;
@@ -557,6 +572,17 @@ static void reset_link_state(struct bt_stack *bt)
     if (had_rf && bt->cfg.on_rfcomm_closed)
         bt->cfg.on_rfcomm_closed(bt->cfg.user, peer);
 }
+
+/* Called with link_lock. All failure paths share a finite-rate policy. */
+static void page_failed_locked(struct bt_stack *bt)
+{
+    bt->paging = 0;
+    bt->outgoing = 0;
+    bt->page_bootstrap_at = 0;
+    if (!bt->connected && bt->page_enabled && !bt->stop)
+        bt->page_at = mono_ms() + bt_page_failed(&bt->page_policy);
+}
+static int page_bonded_locked(struct bt_stack *bt, int force);
 
 /* ---- HCI event handler ---- */
 
@@ -593,8 +619,9 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         bd_from_le(p_le, p_msb);
         fmt_mac(p_msb, m);
         LOGI(TAG, "incoming BT connection from %s (link_type=%u)", m, (unsigned)p[9]);
-        if (bt->generic_service && (bt->connected || bt->service_used || p[9] != 1 ||
-                                   memcmp(p_msb, bt->approved_peer, 6) != 0)) {
+        if (bt->connected || p[9] != 1 ||
+            (bt->generic_service && (bt->service_used ||
+                                    memcmp(p_msb, bt->approved_peer, 6) != 0))) {
             uint8_t reject[7];
             memcpy(reject, p_le, 6);
             reject[6] = 0x0f; /* rejected due to unacceptable BD_ADDR */
@@ -613,25 +640,36 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         bd_from_le(p + 3, p_msb);
         char m[18];
         fmt_mac(p_msb, m);
-        int ours = bt->paging && bt->outgoing;
-        bt->paging = 0;
+        int ours = bt->paging && !memcmp(bt->page_peer, p_msb, 6);
         if (status != 0) {
             LOGW(TAG, "BT connection to %s failed (status=0x%02x)", m, (unsigned)status);
-            if (!bt->connected)
-                bt->outgoing = 0;
+            /* A late failure for an unrelated ACL must not cancel our page. */
             if (ours && !bt->connected)
-                bt->page_at = mono_ms() + (++bt->page_fails <= PAGE_OFTEN ? PAGE_AGAIN_MS : PAGE_SELDOM_MS);
+                page_failed_locked(bt);
             return;
         }
-        if (bt->generic_service && (bt->connected || bt->service_used || p[9] != 1 ||
-                                   memcmp(p_msb, bt->approved_peer, 6) != 0)) {
+        /* Only one ACL is supported. Preserve the current authenticated link
+         * if a duplicate or late success arrives for another device. */
+        if (bt->connected && handle == bt->acl_handle)
+            return;
+        if (bt->connected || p[9] != 1 ||
+            (bt->generic_service && (bt->service_used ||
+                                    memcmp(p_msb, bt->approved_peer, 6) != 0))) {
             uint8_t disc[3] = {(uint8_t)handle, (uint8_t)(handle >> 8), 0x13};
             (void)hci_send_cmd(bt, HCI_OP_DISCONNECT, disc, sizeof(disc));
             return;
         }
+        bt->paging = 0;
         bt->authenticated = bt->encrypted = 0;
         bt->page_at = 0;
-        bt->page_fails = 0;
+        /* ACL alone is not proof of CarPlay support. Retain the candidate
+         * rotation only for our outgoing bonded bootstrap until RFCOMM. */
+        if (ours && bt->outgoing && bt->page_enabled)
+            bt->page_bootstrap_at = mono_ms() + PAGE_BOOTSTRAP_MS;
+        else {
+            bt->page_enabled = 0;
+            bt_page_reset(&bt->page_policy);
+        }
         LOGI(TAG, "BT ACL connected to %s handle=0x%04x (%s)", m, (unsigned)handle,
              bt->outgoing ? "outgoing" : "incoming");
         bt->connected = 1;
@@ -655,12 +693,16 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         uint16_t handle = le16(p + 1) & 0x0fffu;
         LOGI(TAG, "BT ACL disconnected handle=0x%04x reason=0x%02x", (unsigned)handle,
              (unsigned)p[3]);
-        if (bt->connected && handle == bt->acl_handle)
+        if (bt->connected && handle == bt->acl_handle) {
+            int retry = bt->page_enabled && bt->outgoing;
             reset_link_state(bt);
+            if (retry)
+                page_failed_locked(bt);
+        }
     } else if (code == HCI_EVT_AUTH_COMPLETE && plen >= 3) {
         uint8_t status = p[0];
         uint16_t handle = le16(p + 1) & 0x0fffu;
-        if (bt->generic_service && (!bt->connected || handle != bt->acl_handle))
+        if (!bt->connected || handle != bt->acl_handle)
             return;
         if (status == 0 && bt->connected && handle == bt->acl_handle) {
             bt->authenticated = 1;
@@ -760,12 +802,8 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         uint16_t op = le16(p + 2);
         if (st != 0)
             LOGW(TAG, "HCI cmd 0x%04x status=0x%02x", (unsigned)op, (unsigned)st);
-        if (op == HCI_OP_CREATE_CONN && st != 0) {
-            bt->paging = 0;
-            bt->outgoing = 0;
-            if (!bt->connected)
-                bt->page_at = mono_ms() + PAGE_AGAIN_MS;
-        }
+        if (op == HCI_OP_CREATE_CONN && st != 0 && bt->paging && !bt->connected)
+            page_failed_locked(bt);
     }
 }
 
@@ -830,6 +868,21 @@ static void iap2_open_tick(struct bt_stack *bt)
     (void)bt_l2cap_connect(bt->l2cap, BT_L2CAP_PSM_SDP);
 }
 
+/* The real HCI disconnect completion advances the retry, never the timer
+ * alone. Do not start a second ACL while the controller owns the first. */
+static void page_bootstrap_tick(struct bt_stack *bt, int64_t now)
+{
+    if (bt->connected && bt->page_enabled && bt->page_bootstrap_at &&
+        now >= bt->page_bootstrap_at) {
+        uint8_t disc[3] = {(uint8_t)bt->acl_handle,
+            (uint8_t)(bt->acl_handle >> 8), 0x13};
+        bt->page_bootstrap_at = 0;
+        bt->iap2_open_at = 0;
+        LOGW(TAG, "bonded peer did not establish iAP2 RFCOMM; trying another");
+        (void)hci_send_cmd(bt, HCI_OP_DISCONNECT, disc, sizeof(disc));
+    }
+}
+
 static void *evt_thread_main(void *arg)
 {
     struct bt_stack *bt = arg;
@@ -844,9 +897,11 @@ static void *evt_thread_main(void *arg)
         if (n > 0)
             handle_hci_event(bt, buf, (size_t)n);
         iap2_open_tick(bt);
+        page_bootstrap_tick(bt, mono_ms());
         if (bt->page_at && !bt->stop && mono_ms() >= bt->page_at) {
             bt->page_at = 0;
-            (void)bt_stack_page_bonded(bt, bt->page_force);
+            if (bt->page_enabled)
+                (void)page_bonded_locked(bt, 0); /* force never survives first attempt */
         }
         pthread_mutex_unlock(&bt->link_lock);
     }
@@ -1066,6 +1121,7 @@ void bt_stack_stop(struct bt_stack *bt)
         return;
     pthread_mutex_lock(&bt->link_lock);
     bt->page_at = 0;
+    bt->page_enabled = 0;
     pthread_mutex_unlock(&bt->link_lock);
     bt_stack_drop_link(bt);
     /* The reset must not overtake the goodbye: a phone that still holds this link refuses the next call (0x0b) until
@@ -1106,24 +1162,29 @@ void bt_stack_bd_addr(const struct bt_stack *bt, uint8_t out[6])
         memcpy(out, bt->bd_addr, 6);
 }
 
-int bt_stack_page_bonded(struct bt_stack *bt, int force)
+static int page_bonded_locked(struct bt_stack *bt, int force)
 {
     uint8_t target[6];
-    int found = 0;
-    if (!bt || bt->generic_service || bt->connected || bt->paging)
+    unsigned eligible = 0;
+    int i, selected;
+    if (bt->generic_service || bt->connected || bt->paging || bt->stop)
         return -1;
     pthread_mutex_lock(&bt->lock);
-    bt->page_force = force;
-    for (int n = 0; n < bt->nbonds && !found; n++) { /* each phone in turn, when the one before did not answer */
-        int i = (n + bt->page_fails) % bt->nbonds;
-        if (!force && bt->bonds[i].manual_disconnect)
-            continue;
-        memcpy(target, bt->bonds[i].addr, 6);
-        found = 1;
-    }
+    for (i = 0; i < bt->nbonds; ++i)
+        if (force || !bt->bonds[i].manual_disconnect)
+            eligible |= 1U << i;
+    selected = bt_page_choose(&bt->page_policy, (unsigned)bt->nbonds, eligible);
+    if (selected >= 0)
+        memcpy(target, bt->bonds[selected].addr, 6);
     pthread_mutex_unlock(&bt->lock);
-    if (!found)
+    if (selected < 0) {
+        bt->page_enabled = 0;
+        bt->page_at = 0;
         return -1;
+    }
+    bt->page_enabled = 1;
+    bt->page_at = 0;
+    memcpy(bt->page_peer, target, 6);
 
     uint8_t p[13];
     bd_to_le(target, p);
@@ -1140,22 +1201,42 @@ int bt_stack_page_bonded(struct bt_stack *bt, int force)
     fmt_mac(target, m);
     LOGI(TAG, "paging bonded iPhone %s", m);
     if (hci_send_cmd(bt, HCI_OP_CREATE_CONN, p, sizeof(p)) != 0) {
-        bt->paging = 0;
-        bt->outgoing = 0;
+        page_failed_locked(bt);
         return -1;
     }
     return 0;
 }
 
+int bt_stack_page_bonded(struct bt_stack *bt, int force)
+{
+    int rc = -1;
+    if (!bt) return -1;
+    pthread_mutex_lock(&bt->link_lock);
+    if (!bt->generic_service && !bt->connected && !bt->paging && !bt->stop) {
+        bt_page_reset(&bt->page_policy);
+        rc = page_bonded_locked(bt, force);
+    }
+    pthread_mutex_unlock(&bt->link_lock);
+    return rc;
+}
+
 void bt_stack_drop_link(struct bt_stack *bt)
 {
-    if (!bt || !bt->connected)
+    if (!bt) return;
+    pthread_mutex_lock(&bt->link_lock);
+    bt->page_enabled = 0;
+    bt->page_at = 0;
+    bt->page_bootstrap_at = 0;
+    if (!bt->connected) {
+        pthread_mutex_unlock(&bt->link_lock);
         return;
+    }
     uint8_t p[3];
     p[0] = (uint8_t)(bt->acl_handle & 0xffu);
     p[1] = (uint8_t)(bt->acl_handle >> 8);
     p[2] = 0x13; /* Remote User Terminated Connection */
     (void)hci_send_cmd(bt, HCI_OP_DISCONNECT, p, sizeof(p));
+    pthread_mutex_unlock(&bt->link_lock);
 }
 
 void bt_stack_mark_manual_disconnect(struct bt_stack *bt, const char *peer_mac)

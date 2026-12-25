@@ -1,21 +1,40 @@
-# BMW CIC MMI — independent development fork
+# BMWS CIC — independent development fork
 
 **Development / alpha — not a stable release.** This fork extends the original native Android Auto and Apple CarPlay plugins for BMW CIC HIGH (QNX 6.3.2 / SH4), without an external MMI box. The focus is BMW E60/E61 LCI CIC HIGH C1A; compatibility with other HmiMain builds must be checked individually.
 
-## What we are developing
+## Product and verification status
 
-| Feature | Development status |
+BMWS CIC is the product name for the BMWS Retrofit project. Android Auto and
+Apple CarPlay are separate native CIC multimedia entries, not one renamed
+Android Auto plugin. The existing Bluetooth/Wi-Fi identifiers and on-device
+paths are deliberately unchanged to preserve installed bonds and rollback.
+The repository URL remains unchanged.
+
+| Capability | Verified status |
 | --- | --- |
-| Wired Android Auto | Existing upstream implementation; working baseline, not a guarantee for every CIC |
-| Wireless Android Auto | Experimental RTL8821CU radio backend, Bluetooth pairing, Wi-Fi and transport selection |
-| Automatic connection | Experimental start/reconnect and wired/wireless handoff |
-| Auto-resume | Experimental return after factory HMI interruptions (PDC, reverse, calls, etc.); target validation pending |
-| Hungarian UI | Optional native plugin localization; not a BMW firmware language pack |
-| Apple CarPlay | Upstream plugin plus experimental localization/shared-radio work |
-| USB installer | Versioned alpha installers, diagnostics and rollback paths; hardware testing required |
-| SDK-free tooling | Host tests, SH4 build/ABI checks and diagnostic tools; not a replacement for target testing |
+| USB Android Auto | Vehicle-tested baseline |
+| Wireless Android Auto with the external Realtek radio | Vehicle-tested, including pairing another phone |
+| Automatic AA connection / restart | Experimental; consistent cold-start behavior not yet demonstrated |
+| PDC and reverse screen return | Vehicle-tested successfully; HVAC return previously failed, 0.2.17 fix awaits vehicle confirmation |
+| Hungarian AA menu | Vehicle-tested |
+| Separate Apple CarPlay menu | Separate CPPlugin XML and HMI source exist; not present in the 0.2.17 AA installer |
+| Wired / wireless Apple CarPlay | Upstream protocol source, experimental fork integration and passing host checks; no vehicle-validated BMWS CIC package |
+| Automatic platform selection | Passive USB handoff source and tests; wireless co-install uses opt-in preference, not automatic platform recognition |
+| Factory CIC / COMBOX audio | AA source-selection policy exists; actual COMBOX A2DP and HFP behavior not verified in the target car |
+| Factory BMW Bluetooth replacing USB Bluetooth | Not implemented or verified; the external radio is still used for wireless projection bootstrap |
+| Unified USB installer | Not delivered: current alpha packages update AA only |
 
-The latest source on this branch includes the `installer/alpha27/` generation (0.2.7-alpha). Later separately distributed test packages are not necessarily represented by this Git commit. Neither a source checkout nor a successful host test implies a safe flashable package. Do not install an experimental build without its matching instructions, a verified recovery path, stationary vehicle and stable power.
+The latest separately distributed 0.2.17-alpha is an AA HMI-only update over
+0.2.16 with the older 0.2.14 radio and runtime. It does not install CPPlugin
+or change the menu XML. Both experimental SH4 HMI and CarPlay host regression
+workflows passed for commit ceae35e30bd0373ddeef4ccc4a09aea202736a3d.
+These checks do not establish native QNX CarPlay loading, complete runtime
+builds, or in-car functionality. Do not treat source-only work as an
+installable or supported feature.
+
+Distribution under BMWS Retrofit must respect the retained component
+licences, including the AA component's PolyForm Noncommercial terms; the
+product name does not change those terms.
 
 ## Development workflow
 

@@ -9,6 +9,11 @@
 #ifndef AA_CORE_H
 #define AA_CORE_H
 #include <stddef.h>
+#include "../../../shared/projection_evidence.h"
+
+/* Internal writer; exported read-only snapshot for platform coordination. */
+void aa_projection_evidence_set(int transport, int phase);
+unsigned cicaa_session_evidence(void);
 
 typedef struct aa_transport {
     void *ctx;

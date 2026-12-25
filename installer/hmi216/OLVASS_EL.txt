@@ -1,0 +1,27 @@
+BMW CIC MMI 0.2.16-alpha – telefonváltás javítása
+================================================
+Kizárólag a 0.2.15-alpha HMI-ről frissít. A működő 0.2.14 rádió,
+BT kötés, titkos mag, beállítások, XML és runtime érintetlen marad.
+
+1. Tiszta FAT32 pendrive gyökerébe csomagold ki a teljes ZIP-et.
+   MMIMODE.TXT = INSTALL. Nem kell PREPARE vagy ELSO_MAG.
+2. Álló autó, stabil tápellátás; telefon és rádióadapter kihúzva.
+   Biztonságosan leválasztott pendrive a kesztyűtartó USB-portba.
+   Indítsd újra a CIC-et a script elindításához.
+3. Ne húzd ki és ne kapcsold le írás alatt. Sikeres frissítéskor
+   saját maga újraindítja a CIC-et. MMIMODE.TXT = DONE.
+   CICBOOT.TXT: INSTALLED=215, BACKUP=PASS, FLASH_READONLY=PASS,
+   INSTALL_RESULT=PASS, WRAPPER_EXIT=0, AUTO_REBOOT=REQUESTED.
+4. Pendrive eltávolítása, rádióadapter vissza. Válaszd a Telefon
+   párosítása gombot: az előző kapcsolat keresését leállítja, a
+   felszabadulás után magától kezdi a párosítást. A régi telefon
+   jelenléte nem kell. Csak az egyező kódot erősítsd meg.
+   Sikeres új párosítás után a meglévő automatikus beállítás él.
+   Ha a felszabadulás 45 másodperc alatt nem igazolható, a program
+   nem erőlteti a rádió megnyitását és jelzi a hibát. Újrapróbálható.
+
+Visszaállítás: MMIMODE.TXT = ROLLBACK, majd CIC restart.
+A csomag a 0.2.15 binárist állítja vissza; friss USB is megfelel.
+Ismeretlen HMI/radio/runtime esetén nem ír a flash-re.
+Natív fordítás és statikus ABI ellenőrzés megtörtént; autós próba
+szükséges. A korábbi telefon kötését kézi törlés nem érinti.
