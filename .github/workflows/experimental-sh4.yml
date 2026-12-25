@@ -1,0 +1,47 @@
+name: Experimental SH4 plugin build
+
+# This is a compilation/ABI check only. Never publish or deploy its artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/carplay-radio-lease]
+    paths:
+      - 'aa/**'
+      - 'cpl/src/plugin/hsct_resolve.h'
+      - 'shared/**'
+      - '.github/workflows/experimental-sh4.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  aa-sh4:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 15
+    steps:
+      - name: Install Linux SH4 cross compiler
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates python3 g++ g++-sh4-linux-gnu binutils-sh4-linux-gnu
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Run host regression tests
+        run: |
+          sh aa/tests/run_autoconnect_tests.sh
+          sh aa/tests/run_native_overlay_resume_tests.sh
+          sh aa/tests/run_audio_interrupt_resume_tests.sh
+      - name: Compile experimental SH4 HMI against link-only stubs
+        run: |
+          python3 aa/tools/build_sdk_free.py --experimental --alpha-hungarian --auto-transport --compat-hmi
+      - name: Save build output for ABI inspection only
+        uses: actions/upload-artifact@v4
+        with:
+          name: experimental-sh4-not-for-installation
+          path: |
+            aa/out/sdk-free-experimental/AAPlugin.experimental.so
+            aa/out/sdk-free-experimental/abi-report.json
+          if-no-files-found: error
+          retention-days: 7

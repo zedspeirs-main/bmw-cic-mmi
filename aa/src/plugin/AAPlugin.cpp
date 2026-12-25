@@ -12,8 +12,8 @@
  *              to the phone. MENU leaves AA (it keeps running); pressing
  *              Connect again brings it back. The AA "exit" icon also leaves.
  *  Disconnect -> ends the AA session on the phone too (ByeByeRequest).
- *  Switch Audio -> BT Audio (default: phone music over Bluetooth, CIC source kept) or
- *              AA Audio (all AA audio over USB -> DSP); takes effect at the next Connect.
+ *  Switch Audio -> CIC source (default: retain the selected native audio source) or
+ *              AA Audio (projection media -> DSP); takes effect at the next session.
  *  Zoom Mode -> Normal / Centred / Left / Right / Stretched / Full screen (see screen_mode()).
  *  Keys     -> in AA Audio mode the steering-wheel and panel skip keys go to the phone
  *              as media next/previous (see key_hook()).
@@ -1552,9 +1552,8 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
     keys_install();
     if (g_aa_polling) {             /* AA running in background -> bring it back */
         if (g_resume.native_blocked) return true;
-        g_resume.begin(); g_native_overlay.reset();
-        if (g_live_disp) g_resume.display_started();
-        g_live_user = 1; ++g_resume_serial;
+        g_resume.manual_request(g_live_disp);
+        g_live_user = g_resume.effective(); ++g_resume_serial;
         native_overlay_tick();
         if (g_aa_proj && !g_aa_proj() && g_aa_project) g_aa_project();
         /* Poll thread retries a rejected start until the old worker has closed. */
@@ -1605,6 +1604,8 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
         if (!(g_aa_start && g_aa_busy && g_aa_status && g_aa_result)) { g_aa_start = 0; ui(app, MODEL_STATUS, "libcicaa.so incompatible"); return true; }
     }
     if (g_logs) mkdir(AAP_LOGDIR, 0755);
+    /* Audio negotiation is per session, not per page refresh or display resume. */
+    g_iba_keep_audio = file_exists(AAP_AAUDIO_ON);
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
     int rc = start_selected();
 #else
@@ -1625,16 +1626,14 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
 #endif
     return true;
 }
-/* The one status line of the page: "Screen: Normal | BT Audio" (+ " | Auto", " | Logs ON").
- * Refreshed when the page opens (also via a programmed
- * favourite button), on Connect and after every button press. It also re-reads the
- * audio mode for the next display start. */
+/* Refresh the configured audio choice, never change the active session here. */
 static void status_line(bmw::PluginApp* app) {
     g_lang = aap_lang_select(g_lang_raw, file_exists(AAP_LANG_HU_ON) || AAP_ALPHA_FORCE_HU);
     static const char* const kMode[MODE_COUNT] = {"Normal", "Centred", "Left", "Right", "Stretched", "Full screen"};
-    g_iba_keep_audio = file_exists(AAP_AAUDIO_ON);
+    const int configured_audio = file_exists(AAP_AAUDIO_ON);
     static const char* const kBtnText[] = {"Connect", "Disconnect", "Zoom Mode", "Switch Audio", "Logging", "Autoconnect"};
     for (unsigned i = 0; i < sizeof kBtnText / sizeof kBtnText[0]; ++i) ui(app, MODEL_BTN_FIRST + i, kBtnText[i]);
+    ui(app, MODEL_BTN_FIRST + 3, configured_audio ? "Audio: Android Auto" : "Audio: CIC source");
     ui(app, MODEL_BTN_FIRST + 5, autoconnect_enabled() ? "Autoconnect on" : "Autoconnect off");
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
 #ifdef AAP_COMPAT_HMI
@@ -1665,7 +1664,7 @@ static void status_line(bmw::PluginApp* app) {
 #endif
     char b[256]; unsigned n = put_str(b, 0, tr("Screen: "));
     n = put_str(b, n, tr(kMode[screen_mode()]));
-    n = put_str(b, n, tr(g_iba_keep_audio ? " | AA Audio" : " | BT Audio"));
+    n = put_str(b, n, tr(configured_audio ? " | AA Audio" : " | CIC source"));
     if (autoconnect_enabled()) n = put_str(b, n, tr(" | Auto"));
     if (g_logs) n = put_str(b, n, tr(" | Logs ON"));
     b[n] = 0;
@@ -1700,14 +1699,24 @@ static bool onDisconnect(void*, const bmw::Parcel&) {
 /* The Disconnect button (not Switch Audio, which also ends the session): no autoconnect
  * until Connect is pressed again. */
 static bool onDisconnectButton(void* obj, const bmw::Parcel& p) { g_user_off = 1; return onDisconnect(obj, p); }
-/* Switch Audio: BT Audio <-> AA Audio (aaaudio.on). The media channel is only announced
- * at service discovery, so a running session is ended (like Disconnect); the next
- * Connect uses the new mode. */
+/* Switch the persistent setting; keep the active route latched until teardown.
+ * The media channel is negotiated only at service discovery. On save failure,
+ * keep the current session running. Explicit Disconnect remains authoritative. */
 static bool onSwitchAudio(void* obj, const bmw::Parcel& p) {
-    if (file_exists(AAP_AAUDIO_ON)) unlink(AAP_AAUDIO_ON);
-    else { int f = open(AAP_AAUDIO_ON, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (f >= 0) close(f); }
-    status_line(static_cast<bmw::PluginApp*>(obj));
-    return onDisconnect(obj, p);
+    bmw::PluginApp* app = static_cast<bmw::PluginApp*>(obj);
+    int was = file_exists(AAP_AAUDIO_ON), ok = 0;
+    if (was) ok = unlink(AAP_AAUDIO_ON) == 0;
+    else {
+        int f = open(AAP_AAUDIO_ON, O_WRONLY | O_CREAT, 0644);
+        if (f >= 0) ok = close(f) == 0;
+    }
+    status_line(app);
+    if (!ok || file_exists(AAP_AAUDIO_ON) == was) {
+        ui(app, MODEL_STATUS, "Audio setting could not be saved");
+        return true;
+    }
+    if (g_aa_polling || (g_aa_busy && g_aa_busy())) return onDisconnect(obj, p);
+    return true;
 }
 static bool onZoom(void* obj, const bmw::Parcel&) {
     screen_mode_next();

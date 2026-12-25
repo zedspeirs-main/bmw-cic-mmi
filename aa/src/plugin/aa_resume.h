@@ -13,6 +13,14 @@ struct AaResume {
     void cancel() {
         desired = 0; interrupted = hidden = armed = returning = native_blocked = audio_blocked = audio_return = 0; cancelled = 1;
     }
+    /* Manual Connect is demand, not permission to override an active native
+     * audio/parking owner. Preserve the observed interruption across clicks. */
+    void manual_request(int displayed) {
+        if (native_blocked) return;
+        desired = 1; interrupted = hidden = cancelled = audio_return = 0;
+        armed = displayed != 0;
+        returning = !displayed;
+    }
     void display_started() {
         if (desired && !cancelled) { armed = 1; returning = 0; }
     }

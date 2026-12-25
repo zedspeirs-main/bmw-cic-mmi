@@ -59,5 +59,13 @@ int main() {
     r.audio_end(); assert(!r.effective());
     r.begin(); r.display_started(); r.audio_hold(); r.focus(0); r.focus(1);
     r.cancel(); r.audio_end(); assert(!r.effective());
+    r.begin(); r.display_started(); r.audio_hold(); r.focus(0);
+    r.manual_request(0); assert(r.audio_blocked && !r.effective());
+    r.audio_end(); assert(r.effective() && r.returning);
+    r.display_started(); r.native_hold(); r.manual_request(0);
+    assert(r.native_blocked && !r.effective());
+    r.native_end(true); assert(r.effective());
+    r.display_started(); r.audio_hold(); r.manual_request(1); assert(r.effective());
+    r.audio_end(); assert(r.effective());
     std::puts("AA IRT parsing, foreign speech, debounce, wrap, focus/visibility, parking overlap and cancellation PASS");
 }
