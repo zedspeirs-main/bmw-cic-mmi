@@ -42,6 +42,13 @@ static int aap_lang_select(int cic, int force_hu) {
 struct AapText { const char* t[AAP_LANGS]; };
 static const AapText kAapTexts[] = {
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
+ {{"Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Automatikus: BE"}},
+ {{"Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Automatikus: KI"}},
+ {{"Connecting USB", "Connecting USB", "Connecting USB", "Connecting USB", "Connecting USB", "Connecting USB", "Connecting USB", "Kapcsolódás: USB"}},
+ {{"Connecting wireless", "Connecting wireless", "Connecting wireless", "Connecting wireless", "Connecting wireless", "Connecting wireless", "Connecting wireless", "Kapcsolódás: Wi-Fi"}},
+ {{"Connected USB", "Connected USB", "Connected USB", "Connected USB", "Connected USB", "Connected USB", "Connected USB", "Kapcsolódva: USB"}},
+ {{"Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Kapcsolódva: Wi-Fi"}},
+ {{"Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Kapcsolat kiválasztása"}},
  {{"Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Telefon párosítása"}},
  {{"Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Egyező kód jóváhagyása"}},
  {{"Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Párosítás megszakítása"}},
