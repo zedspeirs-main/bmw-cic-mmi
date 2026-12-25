@@ -329,10 +329,14 @@ static volatile int g_live_disp = 0;      /* AA video on screen */
 static volatile int g_live_user = 0;      /* user wants AA on screen */
 #include "aa_resume.h"
 #include "aa_native_overlay.h"
+#include "aa_audio_interrupt.h"
 static AaNativeOverlay g_native_overlay;
 static volatile int g_native_watch = 0;
 static int g_native_last_app = -2;
 static void native_overlay_tick();
+static void native_audio_tick();
+static AaAudioInterrupt g_audio_interrupt;
+static volatile int g_foreign_audio = 0, g_audio_watch = 0;
 static AaResume g_resume;                /* HMI thread only; no static constructor */
 static volatile unsigned g_display_serial = 0; // incremented only after native player confirms start
 static volatile unsigned g_resume_serial = 0; /* Connect retry generation, HMI writes */
@@ -884,6 +888,7 @@ static int native_app_id() {
 }
 static void native_overlay_tick() {
     if (pthread_self() != g_hmi_tid || !g_aa_polling || g_user_off || g_resume.cancelled) return;
+    native_audio_tick();
     int app = native_app_id();
     if (app != g_native_last_app) {
         g_native_last_app = app;
@@ -1076,8 +1081,54 @@ static unsigned long g_aux_mtx[16];
 static int g_aux_mtx_ok = 0, g_aux_pending = 0, g_speech_have = 0;
 static volatile int g_aux_job_connect = 0;
 static unsigned short g_speech_h = 0;
+/* Read the same checked native connection-table layout used by CarPlay.
+ * Do not interpret undocumented IRT IDs as a specific phone call. */
+static unsigned short g_irt_ids[HSCT_MAX_TABLE_ROWS];
+static unsigned g_irt_count;
+static unsigned long g_irt_vptr;
+static int g_irt_resolved;
+static int native_audio_sample() {
+    if (!g_iba.ready || !g_iba_cm) return -1;
+    if (!g_irt_resolved) {
+        g_irt_resolved = -1;
+        void* self = dlopen(0, 2);
+        if (self) {
+            unsigned long want = hsct_vptr_from_vtable(dlsym(self, HSCT_VTABLE_SYM));
+            const unsigned char* rows = (const unsigned char*)dlsym(self, HSCT_IRT_DATA_SYM);
+            const HsctRDebug* dbg = (const HsctRDebug*)dlsym(self, "_r_debug");
+            unsigned long size = 0;
+            void* prop = iba_off(g_iba_cm, 0x890);
+            if (want && *(unsigned long*)prop == want && rows &&
+                hsct_elf_sym_size(dbg, HSCT_IRT_DATA_SYM, (unsigned long)rows, &size) == HSCT_OK &&
+                aa_irt_ids(rows, size, g_irt_ids, HSCT_MAX_TABLE_ROWS, &g_irt_count)) {
+                g_irt_vptr = want; g_irt_resolved = 1; g_audio_watch = 1;
+            }
+        }
+        alog_val("AA native IRT observer", g_irt_resolved);
+    }
+    if (g_irt_resolved != 1) return -1;
+    void* prop = iba_off(g_iba_cm, 0x890);
+    typedef int (*Valid)(void*);
+    if (*(unsigned long*)prop != g_irt_vptr || !((Valid)iba_a(0x08d1ae64UL))(prop)) return -1;
+    unsigned count = *((unsigned char*)prop + 116);
+    const unsigned char* live = *(const unsigned char* const*)((char*)prop + 132);
+    return aa_foreign_irt(live, count, g_irt_ids, g_irt_count, g_speech_have);
+}
+static void native_audio_tick() {
+    int transition = g_audio_interrupt.observe(native_audio_sample(), (unsigned long)mono_ms());
+    if (transition >= 0) alog_val("AA native audio interrupted", transition);
+    g_foreign_audio = g_audio_interrupt.active;
+    int before = g_live_user;
+    if (g_foreign_audio && !g_resume.audio_blocked) {
+        g_resume.audio_hold();
+        if (!g_live_disp && g_resume.desired && g_resume.armed) g_resume.returning = 1;
+    } else if (!g_foreign_audio && g_resume.audio_blocked) g_resume.audio_end();
+    else return;
+    g_live_user = g_resume.effective();
+    if (!before && g_live_user) ++g_resume_serial;
+}
 static void speech_apply() {
-    int want = g_live_disp && g_aa_speech_want && g_aa_speech_want();
+    int want = g_live_disp && g_live_user && !g_foreign_audio && g_aa_speech_want && g_aa_speech_want();
     if (want == g_speech_have) return;
     if (!g_iba_cm) {                                   /* MICDBG: route can never come up */
         static int warned = 0;
@@ -1092,7 +1143,7 @@ static void speech_apply() {
     } else {
         int rc = ((Connection)iba_a(0x08b9d460UL))(iba_off(g_iba_cm, 0x760), g_speech_h, 0x31);
         g_speech_have = 0; alog_val("speech: release 0x31", rc);
-        if (g_live_disp && g_iba_keep_audio && g_iba.handles[IBA_AUDIO]) {
+        if (g_live_disp && g_live_user && !g_foreign_audio && g_iba_keep_audio && g_iba.handles[IBA_AUDIO]) {
             rc = ((Connection)iba_a(0x08b9d308UL))(iba_off(g_iba_cm, 0x6c8), (unsigned short)g_iba.handles[IBA_AUDIO], 0xc4);
             alog_val("speech: C4 again", rc);
         }
@@ -1159,7 +1210,7 @@ static void* aux_thread(void*) {
     while (!g_aux_stop && g_app) {
         nanosleep(&t, 0);
         if (g_aux_stop) break;
-        int d = g_live_disp;
+        int d = g_live_disp && g_live_user && !g_foreign_audio;
         if (d != disp) { disp = d; g_ptt_state = 0; if (g_aa_mic_hold) g_aa_mic_hold(d); }
         int want = d && g_aa_speech_want && g_aa_speech_want();
         if (want != g_speech_have) aux_queue();
@@ -1167,7 +1218,7 @@ static void* aux_thread(void*) {
         if(g_pair_active)aux_queue();
 #endif
         long now = mono_ms();
-        if (g_aa_polling && g_native_watch && (unsigned long)(now-last_overlay) >= 250UL) {
+        if (g_aa_polling && (g_native_watch || g_audio_watch) && (unsigned long)(now-last_overlay) >= 250UL) {
             last_overlay = now; aux_queue();
         }
         if (now - start >= 10000 && now - last_try >= 2000 && autoconnect_ready()) {
@@ -1267,7 +1318,7 @@ static void auto_tick(bmw::PluginApp* app) {
             }
         } else if (command == 4) {
             g_auto_background_stop = background; g_auto_player.stop(b, now);
-        } else if (g_resume.native_blocked && g_auto_player.active() && g_auto_player.phase != AUTO_STOPPING) {
+        } else if ((g_resume.native_blocked || (g_resume.audio_blocked && !g_live_user)) && g_auto_player.active() && g_auto_player.phase != AUTO_STOPPING) {
             g_auto_background_stop = 1; g_auto_player.stop(b, now);
         }
         if (g_live_user || g_auto_player.phase == AUTO_STOPPING) g_auto_player.tick(b, now);
@@ -1986,6 +2037,8 @@ extern "C" void* aap_create(bmw::IDispatcher& dispatcher, const char* name,
     g_ui_ready = (pthread_mutex_init(g_ui_mtx, 0) == 0);
     g_app = app;
     g_native_last_app = -2;
+    g_audio_interrupt.reset();
+    g_foreign_audio = 0;
     g_native_overlay.reset();
     auto_runtime_init();
     iba_capture_pu();     /* HMI ProcUnit of the loading thread, for native calls */
