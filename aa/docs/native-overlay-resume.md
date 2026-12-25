@@ -36,3 +36,19 @@ audio restoration and first session reconnect have not been verified
 on QNX by this change. A route that cannot be released safely may
 require a CIC restart rather than an automatic resume. The source is
 not a rebuild of the deployed AA 0.2.14 binary.
+
+
+## Field report: 0.2.16 (E61 CIC HIGH)
+Wireless pairing/connection, manual PDC and reverse-to-AA return
+were confirmed in the vehicle. HVAC temperature adjustment does
+not return the picture. Seat heating, ventilation and full-screen
+Check Control were not tested.
+
+The next policy revision accepts an explicit TerminalUI visibility=1
+after an armed focus interruption even if no earlier visibility=0
+arrived. Previously this sequence discarded valid return evidence.
+Parking, native audio ownership, Disconnect and unknown events retain
+their guards. Normal duplicate visible notifications cannot start a
+second display. This is a fix for a demonstrable callback ordering
+defect, not evidence that HVAC emits this sequence on the target.
+No automatic timeout or guessed HVAC/Check Control app ID is added.

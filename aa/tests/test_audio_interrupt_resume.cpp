@@ -49,6 +49,14 @@ int main() {
     r.display_started(); r.audio_hold(); assert(r.focus(0));
     assert(!r.focus(1)); assert(!r.focus(0)); r.audio_end();
     assert(!r.effective()); assert(r.focus(1));
+    // Visibility-only return while an OEM call still owns the audio:
+    // remember the evidence but do not resume until the native owner ends.
+    r.display_started(); r.audio_hold(); assert(r.focus(0));
+    assert(!r.visibility(1)); assert(!r.effective()); r.audio_end();
+    assert(r.effective() && r.returning);
+    r.display_started(); r.audio_hold(); assert(r.focus(0));
+    assert(!r.visibility(1)); assert(!r.focus(0)); r.audio_end();
+    assert(!r.effective()); assert(r.visibility(1));
     r.display_started(); r.audio_hold(); assert(r.focus(0)); r.audio_end();
     assert(!r.effective()); // no return evidence
     r.begin(); r.display_started(); r.audio_hold(); r.native_hold();

@@ -41,9 +41,15 @@ struct AaResume {
     bool visibility(int visible) {
         if (!armed || cancelled || !mmi_page_value(visible)) return false;
         if (!visible) { hidden = 1; audio_return = 0; return pause(); }
-        int was_hidden = hidden; hidden = 0;
-        if (was_hidden && audio_blocked && interrupted && !native_blocked) audio_return = 1;
-        return was_hidden ? resume() : false;
+        /* A transient native popup can suspend TerminalUI focus without
+         * sending visibility=0. Its later explicit visibility=1 is still
+         * positive page evidence, even when hidden was never set.
+         * resume() requires a preceding interruption and rejects parking,
+         * audio ownership and Disconnect. A duplicate on a running page
+         * therefore does nothing. */
+        hidden = 0;
+        if (audio_blocked && interrupted && !native_blocked) audio_return = 1;
+        return resume();
     }
     /* Let an already visible projection remain visible during a sound-only
      * interruption, but defer new/returning display requests. */

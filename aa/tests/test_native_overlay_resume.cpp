@@ -98,6 +98,19 @@ int main()
     r.begin(); r.display_started();
     assert(r.visibility(0)); assert(!r.focus(1)); assert(!r.effective());
     assert(r.visibility(1)); assert(r.effective()); assert(!r.focus(-1));
+    // A native popup may return via visibility only, after focus loss
+    // without an intervening visibility=0. No timeout or app ID guess.
+    r.begin(); r.display_started();
+    assert(r.focus(0)); assert(!r.hidden && !r.effective());
+    assert(!r.visibility(-1)); assert(!r.effective());
+    assert(r.visibility(1)); assert(r.effective() && r.returning);
+    assert(!r.visibility(1)); // duplicate must not restart
+    r.display_started(); assert(!r.visibility(1));
+    // Known parking still blocks even a positive visibility callback.
+    r.native_hold(); assert(!r.visibility(1)); assert(!r.effective());
+    r.native_end(true); assert(r.effective());
+    r.display_started(); assert(r.focus(0)); r.cancel();
+    assert(!r.visibility(1) && !r.effective());
     // Clock wrap, important on SH4's 32-bit unsigned long.
     r.begin(); r.display_started(); o.reset();
     sample(r,o,7,true,ULONG_MAX-1000,AA_OVERLAY_NONE);
