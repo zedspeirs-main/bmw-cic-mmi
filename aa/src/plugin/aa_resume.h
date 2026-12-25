@@ -1,5 +1,6 @@
 #ifndef CIC_AA_RESUME_H
 #define CIC_AA_RESUME_H
+#include "../../../shared/projection_page_evidence.h"
 
 /* HMI-thread-owned policy; aggregate, no static constructor.
  * Explicit focus (parameter 4) and visibility (parameter 23) are separate.
@@ -24,13 +25,13 @@ struct AaResume {
         desired = 1; interrupted = 0; returning = 1; return true;
     }
     bool focus(int gained) {
-        if (!armed || cancelled || gained < 0) return false;
+        if (!armed || cancelled || !mmi_page_value(gained)) return false;
         if (!gained) { audio_return = 0; return pause(); }
-        if (audio_blocked && interrupted && !hidden && !native_blocked) audio_return = 1;
+        if (audio_blocked && interrupted && mmi_page_focus_return(gained,hidden) && !native_blocked) audio_return = 1;
         return resume();
     }
     bool visibility(int visible) {
-        if (!armed || cancelled || visible < 0) return false;
+        if (!armed || cancelled || !mmi_page_value(visible)) return false;
         if (!visible) { hidden = 1; audio_return = 0; return pause(); }
         int was_hidden = hidden; hidden = 0;
         if (was_hidden && audio_blocked && interrupted && !native_blocked) audio_return = 1;

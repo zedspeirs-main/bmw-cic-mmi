@@ -409,10 +409,8 @@ static void key_sample(int focus, const KeyMap* map) {
     }
     if (!focus) {
         /* Only an actual TerminalUI key may resume an interrupted display. */
-        unsigned key = values[11] & 0xffff;
-        int press = ((valid & (1u << 12)) && values[12]) || key == 13 || key == 14;
         native_overlay_tick();
-        if ((valid & (1u << 11)) && press && g_aa_polling && !g_user_off && g_resume.key()) {
+        if (mmi_page_key_press(values,valid) && g_aa_polling && !g_user_off && g_resume.key()) {
             g_live_user = g_resume.effective(); ++g_resume_serial; alog("key -> resume AA display"); return;
         }
         aa_forward_key(values, valid);
@@ -878,22 +876,39 @@ static void menu_restore(int native_owns = 0) {
     if (f && g_menu_hold_on && !native_owns) { int cids[1] = {256}; f(cids, 1, 0); }
     g_menu_reasserts = 0; g_menu_last = 0; g_menu_hold_on = 0;
 }
-/* Same app-manager identity and parking IDs as the sibling CarPlay camera
- * guard for B1107-501-1121A E60 LCI. Other profiles are deliberately not
- * guessed. Existing IBA profile signatures + the runtime vtable must match. */
+/* Read-only app-manager identities shared with the existing CarPlay
+ * camera guard. Only AA's already validated firmware profiles are eligible. */
+struct AaAppProfile { const char* name; unsigned long manager, vptr; };
+static const AaAppProfile kAaAppProfiles[] = {
+    {"9283417A (E9x)", 0x092e1100UL, 0x091e1320UL},
+    {"B1107-501-1121A (E60 LCI)", 0x092dff88UL, 0x091e01b4UL},
+    {"B1107-501-1123S (F30 Rev 76617)", 0x092e1918UL, 0x091e1afcUL},
+    {"B1103-500-1048A (E9x LCI, C16A)", 0x0929c044UL, 0x091a1790UL},
+    {"B1107-501-1123B (F10 1107)", 0x092defa8UL, 0x091df1d4UL}
+};
 static int native_app_id() {
-    if (!g_iba_profile || !str_eq(g_iba_profile->name, "B1107-501-1121A (E60 LCI)")) return -1;
+    if (!g_iba_profile) return -1;
+    static const AaAppProfile* profile = 0;
     static int checked = 0;
     if (!checked) {
-        void* self = dlopen(0, 2);
-        unsigned long* vt = self ? (unsigned long*)dlsym(self, "_ZTV22CHmiApplicationManager") : 0;
-        checked = vt && (unsigned long)vt + 8 == 0x091e01b4UL ? 1 : -1;
-        alog_val("AA native app observer", checked);
+        checked = -1;
+        for (unsigned i=0; i<sizeof kAaAppProfiles/sizeof kAaAppProfiles[0]; ++i) {
+            if (str_eq(g_iba_profile->name,kAaAppProfiles[i].name)) {
+                void* self=dlopen(0,2);
+                const void* vt=self?dlsym(self,"_ZTV22CHmiApplicationManager"):0;
+                if (vt && (unsigned long)vt+8==kAaAppProfiles[i].vptr) {
+                    const volatile unsigned long* m=(const volatile unsigned long*)kAaAppProfiles[i].manager;
+                    if (m[0]==kAaAppProfiles[i].vptr) { profile=&kAaAppProfiles[i]; checked=1; }
+                }
+                break;
+            }
+        }
+        alog_val("AA native app observer",checked);
     }
-    if (checked != 1) return -1;
-    g_native_watch = 1;
-    const volatile unsigned long* m = (const volatile unsigned long*)0x092dff88UL;
-    if (m[0] != 0x091e01b4UL) return -1;
+    if (checked!=1 || !profile || !str_eq(g_iba_profile->name,profile->name)) return -1;
+    g_native_watch=1;
+    const volatile unsigned long* m=(const volatile unsigned long*)profile->manager;
+    if (m[0]!=profile->vptr || m[15]>255UL) return -1;
     return (int)m[15];
 }
 static void native_overlay_tick() {
@@ -904,8 +919,12 @@ static void native_overlay_tick() {
         g_native_last_app = app;
         if (g_logs) alog_val("AA native active app", app);
     }
+    // The layer26 counter is also incremented by AA's own layer. Only use
+    // it after we have released ours, while a known native view is active.
+    bool layer_busy=g_native_overlay.active && g_iba.ready && !g_iba_layer &&
+        *(const volatile unsigned long*)iba_a(0x091fda28UL)!=0;
     int event = g_native_overlay.observe(app, (g_live_disp || g_resume.returning) && g_resume.effective(),
-                                         (unsigned long)mono_ms());
+                                         (unsigned long)mono_ms(),layer_busy);
     if (event == AA_OVERLAY_ENTER) {
         g_resume.native_hold();
         g_live_user = 0;

@@ -84,6 +84,16 @@ int main()
     sample(r,o,9,false,400,AA_OVERLAY_NONE);
     sample(r,o,9,false,900,AA_OVERLAY_LEAVE);
     assert(!r.effective());
+    // A native video layer may outlive the app switch; no return yet.
+    r.begin(); r.display_started(); o.reset();
+    sample(r,o,7,true,100,AA_OVERLAY_NONE);
+    sample(r,o,11,true,200,AA_OVERLAY_ENTER);
+    assert(o.observe(7,false,300,true)==AA_OVERLAY_NONE);
+    assert(o.observe(7,false,900,true)==AA_OVERLAY_NONE && o.active);
+    sample(r,o,7,false,1000,AA_OVERLAY_NONE);
+    sample(r,o,7,false,1499,AA_OVERLAY_NONE);
+    sample(r,o,7,false,1500,AA_OVERLAY_RETURN);
+    assert(r.effective());
     // Generic native focus/visibility events (no assumptions on app IDs).
     r.begin(); r.display_started();
     assert(r.visibility(0)); assert(!r.focus(1)); assert(!r.effective());

@@ -12,6 +12,7 @@
 #include "cpl_i18n.h"
 #include "cpl_auto_policy.h"
 #include "../../../shared/projection_status.h"
+#include "cpl_page_demand.h"
 #include "cpl_auto_retry.h"
 #ifndef CPL_HMI_HOST_TEST
 #include "cpl_paths.h"
@@ -335,6 +336,8 @@ static unsigned long g_lib_mtx[16];
 static int g_lib_ready = 0;
 #endif
 static volatile int g_cp_polling = 0;
+static volatile int g_bye = 0; /* Disconnect pressed since last Connect */
+static CplPageDemand g_page_demand;
 static volatile int g_live_disp = 0;      /* CarPlay video on screen */
 static volatile int g_live_user = 0;      /* user wants CarPlay on screen */
 static volatile int g_focus_left = 0;     /* picture left by a focus loss (MENU, PDC...) */
@@ -343,6 +346,7 @@ static volatile int g_session_shown = 0;  /* a DSP picture was on screen in this
 /* Background audio (MENU keeps the sound). See "background audio" below. */
 static int g_cam = 0;                         /* camera guard: a camera / PDC view has the screen, nothing of ours is shown */
 static volatile int g_disp_hidden = 0;    /* HMI thread: picture hidden, route, 0x80 and cicaalive kept */
+static volatile unsigned g_show_serial = 0; /* HMI show accepted or already up */
 static volatile int g_disp_closed = 0;    /* HMI thread -> poll thread: the player ended (any reason) */
 
 
@@ -494,7 +498,7 @@ static void cp_forward_key(const unsigned* v, unsigned valid) {
     unsigned key = (valid & (1u << 11)) ? v[11] & 0xffff : 0;
     int dir = key >= 9 && key <= 12;
     if (g_cam) { tilt_release("camera view"); tui_keys_release("camera view"); return; }   /* nothing of ours is on screen */
-    if (!g_live_disp || !g_cp_input || !(valid & (1u << 11))) {
+    if (!g_live_disp || !g_live_user || g_bye || !g_cp_input || !(valid & (1u << 11))) {
         if (dir) clog_val("KEY not sent, display off", (int)key);
         const char* why = (valid & (1u << 11)) ? "display off" : "key not decoded";
         tilt_release(why);
@@ -516,28 +520,27 @@ static void cp_forward_key(const unsigned* v, unsigned valid) {
 }
 
 static int cam_page_event(int shown, int is_vis);
+static void page_event(int value, bool visibility) {
+    if (g_bye || !g_cp_polling) return;
+    int event=g_page_demand.event(value,visibility,true,g_live_disp || g_session_shown,
+                                  g_live_user,g_focus_left);
+    if (event<0) { g_live_user=0; g_focus_left=1; clog("page lost -> leave CarPlay display"); }
+    else if (event>0) { g_focus_left=0; g_live_user=1; clog("page back -> resume CarPlay display"); }
+}
 static void focus_event(int gained, int has_val) {
-    if (g_logs && has_val) clog_val("focus event, gained", gained);
-    if (cam_page_event(gained, 0)) return;
-    tilt_release("focus event");   /* the key-up may go to another page */
-    tui_keys_release("focus event");
-    /* Parameter 4 (bool): 1 gained, 0 lost. Only the Map path uses it outside a view (not B1009). B1107's HmiMain
-       withholds focus events around camera views and repeats "gained" afterwards: gained while shown is not a loss,
-       lost while hidden is not a return. Without it: any event while shown is a loss. */
-    if (has_val && (g_live_disp ? gained != 0 : gained == 0)) return;
-    /* MENU / leaving our page while CarPlay is shown -> back to the car UI (session keeps running). */
-    if (g_live_disp) {
-        if ((unsigned long)(mono_ms() - g_live_disp_ms) > 2000UL) { g_live_user = 0; g_focus_left = 1; clog("focus lost -> leave CarPlay display"); }
-        return;
-    }
-    /* Focus came back to the CarPlay page (end of PDC, BACK from the menu...): resume. */
-    if (g_focus_left && g_cp_polling) { g_focus_left = 0; g_live_user = 1; clog("focus back -> resume CarPlay display"); }
+    int value=has_val?gained:-1;
+    if (g_logs && has_val) clog_val("focus event, gained",gained);
+    if (cam_page_event(value,0)) return;
+    tilt_release("focus event"); tui_keys_release("focus event");
+    // Unknown Parcel focus is not a toggle. A positive visibility event can
+    // restore even when the previous hide is still queued.
+    page_event(value,false);
 }
 static void key_event(int focus, const unsigned* values, unsigned valid) {
     if (!focus) {
         /* First key on the (empty) CarPlay page after a focus loss: bring the picture
            back instead of sending the key to the phone (as AAPlugin). */
-        if (g_focus_left && !g_live_user && g_cp_polling) {
+        if (g_page_demand.key(values,valid,g_cp_polling&&!g_bye&&!g_cam,g_focus_left,g_live_user)) {
             tilt_release("key resumes the display");
             tui_keys_release("key resumes the display");
             g_live_user = 1; g_focus_left = 0; clog("key -> resume CarPlay display"); return;
@@ -552,15 +555,13 @@ static void key_event(int focus, const unsigned* values, unsigned valid) {
  * Emitted by CAbstractContainer::onContainerVisible on both B1009 (1-byte Parcel) and B1107 (Map Variant 19),
  * and NOT withheld on B1107 while videoBuildUp is blocked (unlike event 1 focus). */
 static void visible_event(int vis) {
-    if (g_logs) clog_val("page 410 visible (-1 not known)", vis);
-    if (vis < 0) return;
+    if (g_logs) clog_val("page 410 visible (-1 not known)",vis);
+    if (!mmi_page_value(vis)) return;
     if (!vis) { tilt_release("page hidden"); tui_keys_release("page hidden"); }
-    if (cam_page_event(vis, 1)) return;
-    if (g_live_disp) {
-        if (!vis && (unsigned long)(mono_ms() - g_live_disp_ms) > 2000UL) { g_live_user = 0; g_focus_left = 1; clog("page 410 hidden -> leave CarPlay display"); }
-        return;
-    }
-    if (vis && g_focus_left && g_cp_polling) { g_focus_left = 0; g_live_user = 1; clog("page 410 visible -> resume CarPlay display"); }
+    // Camera guard handles its own takeover/return. Record visibility only
+    // outside that guard, so temporary camera hiding isn't a manual exit.
+    if (cam_page_event(vis,1)) return;
+    page_event(vis,true);
 }
 /* ======================= native HMI services ======================= */
 /* AAPlugin's, with its checks, without its video route: CarPlay's differences are the
@@ -1107,7 +1108,8 @@ static int cam_arm() {
 /* The active application (word at +60 of the static application manager), -1 if it is not what was checked. */
 static int cam_app() {
     if (!g_cam_b || *(unsigned long*)g_cam_b->appmgr != g_cam_b->app_vptr) return -1;
-    return (int)((unsigned long*)g_cam_b->appmgr)[15];
+    unsigned long app=((const volatile unsigned long*)g_cam_b->appmgr)[15];
+    return app<=255UL?(int)app:-1;
 }
 /* 1: a camera / PDC view has (or may have) the screen. Unknown appmgr counts as 0 (degrades cleanly). */
 static int cam_view() {
@@ -1166,13 +1168,15 @@ static int cam_tick() {
     }
     if (!g_cam) { g_cam_app = cam_app(); return 0; }
     int app = cam_app();
-    if (g_live_disp && g_live_user && g_cam_app >= 0 && app >= 0 && app != g_cam_app)
+    if (app < 0 || app > 255) { g_cam_off=0; return 1; } // unknown is not a return
+    if (g_live_disp && g_live_user && ((g_cam_app < 0 && g_session_shown) ||
+                                      (g_cam_app >= 0 && app != g_cam_app)))
         cam_leave("camera guard: another application after the view -> leave CarPlay display");
     if (++g_cam_off >= 2) {
         g_cam = 0; clog("camera guard: view gone, the picture may show again");
         /* page 410 in front again whatever the view left there (e.g. B1107 returning to page 20 Connect), so keys and L1 restore */
-        if (g_live_disp && g_live_user) { g_cam_open = 1; g_live_disp_ms = mono_ms(); }
-        if (g_cam_open && g_live_disp && g_live_user && g_app) host_trigger(g_app, EVENT_OPEN_CP);
+        if (g_live_disp && g_live_user && !g_bye) { g_cam_open = 1; g_live_disp_ms = mono_ms(); }
+        if (g_cam_open && g_live_disp && g_live_user && !g_bye && g_app) { g_page_demand.reset(); host_trigger(g_app, EVENT_OPEN_CP); }
         g_cam_open = 0;
     }
     return g_cam;
@@ -1190,10 +1194,11 @@ static int cam_page_event(int shown, int is_vis) {
         if (!auto_busy_control()) auto_request(0);   /* the guard needs the worker's ticks */
         if (g_iba_mgr && pthread_self() == g_iba_tid) cam_tick();   /* immediate hand-back on HMI thread */
     }
+    if (g_bye) return 1;
     if (!g_live_disp) return shown < 0 ? view : !shown;
     tilt_release(is_vis ? "page hidden" : "focus event");
     tui_keys_release(is_vis ? "page hidden" : "focus event");
-    if (shown > 0 && g_cam_left && !g_live_user) {
+    if (shown == 1 && g_cam_left && !g_live_user && (is_vis || !g_page_demand.hidden)) {
         g_cam_left = 0; g_live_user = 1; g_focus_left = 0;
         clog(is_vis ? "page 410 visible after the view -> resume CarPlay display"
                     : "focus back after the view -> resume CarPlay display");
@@ -1208,11 +1213,14 @@ static int cam_page_event(int shown, int is_vis) {
 /* Our pages (410 and the main page) open over whatever is up, so not over a view: the open of 410 waits for its end
  * (cam_tick), the main page is left out (the view's own end shows what was under it). */
 static void cam_event(void* app, unsigned e) {
+    if (e==EVENT_OPEN_CP && (!g_live_user || g_bye)) { g_cam_open=0; return; }
     if (g_cam_b && (g_cam || cam_view())) {
         g_cam_open = e == EVENT_OPEN_CP;
         clog_val("camera guard: page event held back", (int)e); return;
     }
-    g_cam_open = 0; host_trigger(app, e);
+    g_cam_open = 0;
+    if (e==EVENT_OPEN_CP) { if (!g_live_user || g_bye) return; g_page_demand.reset(); }
+    host_trigger(app, e);
 }
 /* Menu alpha 0 and the show list {CPL_L1_CID_NONE}, each followed by cicplay_l1_assert (a list without cid 28 disables
  * gf 6). menu_hold re-applies it at most every 500 ms only after HmiMain issues its own list (applyLayerSetup replaces
@@ -1328,6 +1336,7 @@ static const char* rgb_missing() {
     return CPL_MSG_PIC_NO_ROUTE;
 }
 static int rgb_show() {
+    if (!g_live_user || g_bye) return 1;
     if (g_cam_b && (g_cam || cam_view() || (g_cam_left && !g_live_user))) return 1;   /* shown later: rgb_tick tries every tick */
     int l1 = g_cp_l1_state();
     /* not while HmiMain shows the camera / video (cid 28) or the video layer 26 is on, nor without a running route:
@@ -1900,12 +1909,13 @@ static int disp_hide() {
 /* HMI thread: picture back (as the show step, without asking for anything new). */
 static int disp_show(void* app, long now) {
     if (!g_disp_hidden) return 1;
+    if (!g_live_user || g_bye) return 0;
     if (!iba_before("show picture again")) return 0;
     /* The RGB route went on (the flip thread kept flipping while hidden): its list again at
        once, or at its first picture (rgb_tick, which also ends the display if it fails). */
     if (g_rgb_active && g_rgb_last == CPL_RGBST_SHOWING) rgb_show();
     g_disp_hidden = 0;
-    g_live_disp = 1; g_live_disp_ms = now;
+    g_live_disp = 1; g_live_disp_ms = now; ++g_show_serial;
     clog("display ON again (from background audio)");
     cam_event(app, EVENT_OPEN_CP);
     return 1;
@@ -2149,7 +2159,10 @@ static void auto_tick(void* app) {
         int phase = g_auto_player.phase;
         /* 5 = user left (hide, else stop), 6 = user back (show): background audio */
         if ((command == 1 || command == 6) && g_disp_hidden) g_show_pending = 1;
-        if (command == 6 || (command == 1 && (phase == AUTO_STARTING || phase == AUTO_PLAYING))) {}
+        if (command == 6 || (command == 1 && (phase == AUTO_STARTING || phase == AUTO_PLAYING))) {
+            if (command==6 && !g_disp_hidden && g_live_disp && g_live_user && !g_bye)
+                ++g_show_serial; // hide was superseded, already visible
+        }
         else if (command == 5) {
             g_show_pending = 0;
             if (phase == AUTO_PLAYING && bg_audio_ok() && (g_disp_hidden || disp_hide())) {}
@@ -2196,7 +2209,7 @@ static void auto_tick(void* app) {
         const char* why = rgb_tick();
         if (why) { clog("RGB: display stopped, no picture:"); clog(why); g_auto_player.fail(b, why, mono_ms()); }
     }
-    if (!g_cam) menu_hold(mono_ms());
+    if (!g_cam && g_live_user && !g_bye) menu_hold(mono_ms());
     int voice = !abort && (voice_needs_tick() || prompt_needs_tick());
     pthread_mutex_lock(g_auto_mtx);
     g_auto_need_tick = !g_auto_abort && (g_auto_player.active() || voice || g_v.begin_wait || g_rgb_pending);
@@ -2245,6 +2258,9 @@ static int auto_request(int command) {
     int previous = 0;
     pthread_mutex_lock(g_auto_mtx);
     if (g_auto_worker) {
+        if (!mmi_display_command_allowed(g_auto_command,command)) {
+            pthread_mutex_unlock(g_auto_mtx); return 0;
+        }
         if (command == 4) { g_auto_command = 4; g_auto_abort = 0; }
         /* The worker also runs for voice with the picture hidden: a display start must
            not be lost then (a pending stop is not overridden; the latest of 1/5/6 wins). */
@@ -2326,7 +2342,6 @@ static int radio_retry_due(int target) {
 static volatile int g_usb_again = 0;
 static volatile int g_usb_agains = 0;     /* such reconnects since the CIC started */
 static volatile long g_usb_again_ms = 0;
-static volatile int g_bye = 0;            /* Disconnect pressed since the last Connect */
 /* The automatic start did not happen (refused before a session began): not a failure. */
 static void ao_cancel(const char* why) {
     if (!g_ao_running) return;
@@ -2475,7 +2490,9 @@ static void keys_restore();
 static void* cp_poll_thread(void*) {
     void* app = g_app;
     char st[96];
-    int live_req = 0, dsp_ok = 0, hidden_req = 0, aux_wait_said = 0;
+    int dsp_ok = 0, aux_wait_said = 0;
+    CplDisplayDemand demand; demand.reset();
+    unsigned previous_show=g_show_serial;
     int media_started = 0;
     clog("=== CarPlay session ===");
     g_aux = 0;
@@ -2500,26 +2517,29 @@ static void* cp_poll_thread(void*) {
         if (!media_started) { sleep(1); continue; }
         if (!g_cp_busy()) break;
         aux_ensure();
-        int want = g_live_user;
-        /* The player ended by itself while the user was away (another source picked,
-           the sink taken, an error): nothing is requested any more. */
+        int want = g_live_user && !g_bye;
+        /* If the native route ended while away, the next return starts a
+         * fresh display. Do not retry permanent foreground errors blindly. */
+        if (g_show_serial!=previous_show) { demand.confirm_show(); previous_show=g_show_serial; }
         if (g_disp_closed) {
-            g_disp_closed = 0;
-            if (live_req && (!want || hidden_req)) { live_req = 0; hidden_req = 0; clog("display closed while away -> idle"); }
+            g_disp_closed=0;
+            if (demand.closed(want)) clog("display closed while away -> idle");
         }
-        /* The display start requests 0x80, whose input auxsrc sets: the one step that waits for its result. */
-        if (want && !live_req && g_cp_video() && !g_aux) {
-            if (!aux_wait_said) { aux_wait_said = 1; clog("CarPlay video ready: the display start waits for auxsrc"); }
-        } else if (want && !live_req && g_cp_video()) {
-            if (!dsp_ok) dsp_ok = dsp_patch_ensure();
-            live_req = 1; hidden_req = 0; clog("CarPlay video -> start display"); auto_request(1);
-        } else if (want && live_req && hidden_req) {
-            hidden_req = 0; clog("user back -> show the hidden picture"); auto_request(6);
-        } else if (!want && live_req && !hidden_req) {
-            /* Background audio: hide the picture and keep the sound if the CIC gave us an
-               audio source (auto_tick decides again on the HMI thread and stops if not). */
-            if (bg_audio_ok()) { hidden_req = 1; clog("user left CarPlay -> hide picture, keep audio"); auto_request(5); }
-            else { live_req = 0; clog("user left CarPlay -> stop display"); auto_request(4); }
+        bool video=g_cp_video()!=0;
+        if (want && !demand.requested && video && !g_aux) {
+            if (!aux_wait_said) { aux_wait_said=1; clog("CarPlay video ready: display waits for auxsrc"); }
+        }
+        bool ready=video && g_aux;
+        bool keep=!want && demand.requested && !demand.hidden && bg_audio_ok();
+        int command=demand.command(want,ready,keep);
+        if (command==1 && !dsp_ok) dsp_ok=dsp_patch_ensure();
+        unsigned before_show=g_show_serial;
+        if (command && auto_request(command)) {
+            demand.accepted(command);
+            if (command==6) previous_show=before_show;
+            clog(command==1?"CarPlay video -> start display":
+                 command==6?"user back -> show picture":
+                 command==5?"user left -> hide picture":"user left -> stop display");
         }
         if (g_ao_running && g_live_disp && g_session_shown && (unsigned long)(mono_ms() - g_live_disp_ms) > (unsigned long)CPL_AUTO_OK_MS) ao_done(1);
         /* Voice with the picture hidden: the executor worker is idle then, wake it
@@ -2529,7 +2549,7 @@ static void* cp_poll_thread(void*) {
         sleep(1);
     }
     /* also with no request of ours open: Connect asks for the display too (do_connect) */
-    if (live_req || close_left()) { clog("CarPlay ended -> stop display"); auto_request(4); }
+    if (demand.requested || close_left()) { clog("CarPlay ended -> stop display"); auto_request(4); }
     /* 0x31 still held (voice with the picture hidden): the worker releases it once it
        sees the session gone; wake it in case it is idle. */
     if ((g_v.st != V_IDLE || g_p.st != P_IDLE) && !auto_busy_control()) hmi_post(JOB_VOICE);
@@ -2571,7 +2591,8 @@ static int do_connect(void* app, int automatic) {
     location_activate(app);
     if (g_cp_polling) {             /* running in the background -> bring it back */
         if (automatic) { ao_cancel("auto-open: session already running"); return 0; }
-        g_live_user = 1; g_focus_left = 0;
+        if (g_bye) return 0; // the session is closing; no stale return
+        g_page_demand.reset(); g_live_user = 1; g_focus_left = 0;
         /* A display whose close had ended without success: only the close can be tried again. */
         if (g_auto_player.phase == AUTO_BLOCKED && close_retry(app)) return 0;
         /* As AAPlugin: also ask for the display here, in case the poll thread's request
@@ -2611,7 +2632,7 @@ static int do_connect(void* app, int automatic) {
     keys_install();
     g_tilt_key = 0;   /* a new receiver: nothing is held there */
     tui_keys_release("new connect");
-    g_live_user = 1; g_focus_left = 0; g_session_shown = 0;
+    g_page_demand.reset(); g_live_user = 1; g_focus_left = 0; g_session_shown = 0;
     g_cp_polling = 1;
     if (spawn(&cp_poll_thread) != 0) {
         g_cp_polling = 0; g_ao_wait_media = 0; ui(app, MODEL_STATUS, CPL_MSG_THREAD_ERROR);
@@ -4173,6 +4194,7 @@ static void hmi_on_connect(void* app) {
 }
 static void hmi_on_disconnect(void* app) {
     g_bye = 1; g_usb_again = 0;
+    g_live_user=0; g_focus_left=0; g_cam_open=0; g_page_demand.reset();
     if (!g_cp_polling) {
         int target = g_ao_running ? g_ao_target :
             (g_cp_auto_target ? g_cp_auto_target() : CPL_AUTO_NONE);

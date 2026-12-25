@@ -17,7 +17,7 @@ struct AaNativeOverlay {
         close_retry = 0; return true;
     }
     static bool parking(int app) { return app >= 11 && app <= 13; }
-    int observe(int app, bool showing, unsigned long now) {
+    int observe(int app, bool showing, unsigned long now, bool native_layer_busy=false) {
         if (app < 0 || app > 255) { candidate_valid = 0; return AA_OVERLAY_NONE; }
         if (parking(app)) {
             candidate_valid = 0;
@@ -30,6 +30,9 @@ struct AaNativeOverlay {
             return AA_OVERLAY_ENTER;
         }
         if (active) {
+            // App switch alone is not enough while an independently known
+            // native layer remains busy (never count our own layer).
+            if (native_layer_busy) { candidate_valid=0; return AA_OVERLAY_NONE; }
             if (!candidate_valid || candidate != app) {
                 candidate = app; candidate_since = now; candidate_valid = 1;
                 return AA_OVERLAY_NONE;
