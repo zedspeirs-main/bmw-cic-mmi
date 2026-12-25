@@ -1,0 +1,27 @@
+BMW CIC MMI 0.2.17-alpha – TerminalUI visszatérés javítása
+========================================================
+Kizárólag a 0.2.16-alpha HMI-ről frissít. A működő 0.2.14 rádió,
+BT kötés, titkos mag, beállítások, XML és runtime érintetlen marad.
+
+1. Tiszta FAT32 pendrive gyökerébe csomagold ki a teljes ZIP-et.
+   MMIMODE.TXT = INSTALL. Nem kell PREPARE vagy ELSO_MAG.
+2. Álló autó, stabil tápellátás; telefon és rádióadapter kihúzva.
+   Biztonságosan leválasztott pendrive a kesztyűtartó USB-portba.
+   Indítsd újra a CIC-et a script elindításához.
+3. Ne húzd ki és ne kapcsold le írás alatt. Sikeres frissítéskor
+   saját maga újraindítja a CIC-et. MMIMODE.TXT = DONE.
+   CICBOOT.TXT: INSTALLED=216, BACKUP=PASS, FLASH_READONLY=PASS,
+   INSTALL_RESULT=PASS, WRAPPER_EXIT=0, AUTO_REBOOT=REQUESTED.
+4. Pendrive eltávolítása, rádióadapter vissza, párosítás megtartva.
+   Álló járműnél ellenőrizd a klíma állítása utáni visszatérést,
+   illetve a már működő manuális PDC-t és hátrameneti visszaváltást.
+   Ülésfűtés/szellőztetés, teljes képernyős gyári figyelmeztetés
+   és telefonhívás utáni visszatérés még nem igazolt.
+   Gyári figyelmeztetést ne idézz elő szándékosan.
+   Ha nem tér vissza az AA, a Csatlakozás gombbal próbáld visszahozni.
+
+Visszaállítás: MMIMODE.TXT = ROLLBACK, majd CIC restart.
+A csomag a 0.2.16 binárist állítja vissza; friss USB is megfelel.
+Ismeretlen HMI/radio/runtime esetén nem ír a flash-re.
+SH4 fordítás és statikus ABI ellenőrzés megtörtént; autós próba
+szükséges. A klíma tényleges eseménysorrendje még nem ismert.
