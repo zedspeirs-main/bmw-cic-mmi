@@ -27,6 +27,9 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+      - name: Materialize pinned CarPlay test dependencies
+        run: |
+          git submodule update --init --depth 1 cpl/third_party/lwip cpl/third_party/faad2 cpl/third_party/monocypher
       - name: Run CarPlay policy and cooperative ownership tests
         run: |
           set -eu
