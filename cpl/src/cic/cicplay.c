@@ -158,6 +158,7 @@ static struct iap2_client *g_iap2 = NULL;
 static int g_wireless_mode = 0;
 static struct cp_wireless *g_wireless = NULL;
 static struct cp_stream *g_pending_bt_stream = NULL;
+static struct mmi_idle_probe g_idle_probe; /* g_lock */
 static char g_bt_peer[24] = "";
 static volatile int g_bt_drop_req = 0;
 
@@ -1229,6 +1230,11 @@ static void on_wl_rfcomm_ready(void *user, struct cp_stream *stream, const char 
     struct cp_stream *old = NULL;
     (void)user;
     pthread_mutex_lock(&g_lock);
+    if(!mmi_idle_probe_peer(&g_idle_probe)){
+        pthread_mutex_unlock(&g_lock);
+        if(stream)stream->close(stream);
+        return;
+    }
     old = g_pending_bt_stream;
     g_pending_bt_stream = stream;
     snprintf(g_bt_peer, sizeof(g_bt_peer), "%s", peer_mac ? peer_mac : "");
@@ -1249,6 +1255,9 @@ static void on_wl_rfcomm_closed(void *user, const char *peer_mac)
 static void on_wl_sta_authorized(void *user, const uint8_t sta_mac[6])
 {
     (void)user;
+    pthread_mutex_lock(&g_lock);
+    mmi_idle_probe_peer(&g_idle_probe);
+    pthread_mutex_unlock(&g_lock);
     LOGI(TAG, "wireless STA %02x:%02x:%02x:%02x:%02x:%02x authorized on 5 GHz AP",
          sta_mac[0], sta_mac[1], sta_mac[2], sta_mac[3], sta_mac[4], sta_mac[5]);
     status(CPL_MSG_WL_JOINED);
@@ -1570,9 +1579,9 @@ int cicplay_auto_target(void)
 {
     return cpl_auto_select(cp_usb_qnx_apple_present(), cp_usb_qnx_dead(),
                            cp_rtl_qnx_present(),
-                           cpl_wireless_preference(CPL_AA_RADIO_DIR, CPL_STATE_DIR));
+                           cpl_wireless_preference_window(CPL_AA_RADIO_DIR, CPL_DIR, CPL_STATE_DIR));
 }
-struct cpl_start_args { int lease, target, projection_claim; };
+struct cpl_start_args { int lease, target, projection_claim, handoff; };
 static void *worker(void *arg)
 {
     struct session s;
@@ -1625,6 +1634,7 @@ static void *worker(void *arg)
         snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
         status(CPL_MSG_AUTO_TARGET_GONE);
         cpl_radio_lease_release(&radio_lease);
+        if(start.handoff)mmi_window_close(MMI_CP_WINDOW_NAME);
         mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim);
         evidence_set(MMI_UNKNOWN, MMI_IDLE);
         g_busy = 0;
@@ -1759,6 +1769,7 @@ static void *worker(void *arg)
          !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400));
     pthread_mutex_lock(&g_lock);
     g_wireless_mode = wireless;
+    mmi_idle_probe_begin(&g_idle_probe,start.handoff,(unsigned long)mono_ms());
     evidence_set(wireless ? MMI_WIFI : MMI_USB, MMI_WAITING);
     g_bt_peer[0] = '\0';
     pthread_mutex_unlock(&g_lock);
@@ -1934,17 +1945,38 @@ static void *worker(void *arg)
     /* While waiting for the first phone, release the shared radio if AA
      * becomes the preferred transport again. No active-session preemption. */
     long long next_preference_check = mono_ms();
+    pthread_mutex_lock(&g_lock);
+    g_idle_probe.since=(unsigned long)next_preference_check;
+    pthread_mutex_unlock(&g_lock);
     cpu_read(&cpu_a);
     while (!g_stop && !g_closed) {
         struct timespec now;
         worker_wait(200);
+        if(start.handoff){
+            int idle;
+            int pref=cpl_wireless_preference(CPL_AA_RADIO_DIR,CPL_STATE_DIR);
+            pthread_mutex_lock(&g_lock);
+            if(pref==CPL_WIRELESS_CARPLAY||pref==CPL_WIRELESS_STANDALONE)g_idle_probe.enabled=0;
+            idle=mmi_idle_probe_expire(&g_idle_probe,(unsigned long)mono_ms(),g_phone_came);
+            pthread_mutex_unlock(&g_lock);
+            if(idle){
+                snprintf(g_result,sizeof(g_result),"%s",CPL_MSG_AUTO_TARGET_GONE);
+                LOGI(TAG,"CarPlay discovery window idle: returning admission to AA");
+                break;
+            }
+        }
         if (start.target == CPL_AUTO_WIFI && !g_phone_came &&
             mono_ms() >= next_preference_check) {
             next_preference_check = mono_ms() + 1000;
             if (cpl_auto_idle_revoke(start.target, g_phone_came,
-                    cpl_wireless_preference(CPL_AA_RADIO_DIR, CPL_STATE_DIR))) {
+                    cpl_wireless_preference_window(CPL_AA_RADIO_DIR, CPL_DIR, CPL_STATE_DIR))) {
                 /* A callback may have accepted a phone while checking files. */
-                if (!g_phone_came) {
+                int idle;
+                pthread_mutex_lock(&g_lock);
+                idle=!g_phone_came&&!g_idle_probe.peer;
+                if(idle&&start.handoff)g_idle_probe.closed=1;
+                pthread_mutex_unlock(&g_lock);
+                if (idle) {
                     snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);
                     LOGI(TAG, "idle automatic wireless listener: AA preference restored");
                     break;
@@ -2149,6 +2181,7 @@ out:
     if (!g_result[0])
         snprintf(g_result, sizeof(g_result), "%s", g_stop ? CPL_MSG_RESULT_STOPPED : CPL_MSG_RESULT_ENDED);
     cpl_radio_lease_release(&radio_lease);
+    if(start.handoff)mmi_window_close(MMI_CP_WINDOW_NAME);
     if(mmi_claim_release(MMI_PROJECTION_CLAIM_NAME,&projection_claim)!=MMI_CLAIM_OK)
         snprintf(g_result,sizeof g_result,"Projection cleanup uncertain; restart required");
     LOGI(TAG, "RESULT %s", g_result);
@@ -2195,6 +2228,8 @@ static int cicplay_start_mode(int target)
     start->lease = lease;
     start->projection_claim = projection_claim;
     start->target = target;
+    start->handoff = target==CPL_AUTO_WIFI &&
+        cpl_wireless_preference_window(CPL_AA_RADIO_DIR,CPL_DIR,CPL_STATE_DIR)==CPL_WIRELESS_HANDOFF;
     evidence_set(MMI_UNKNOWN, MMI_WAITING);
     g_busy = 1;
     g_stop = 0;

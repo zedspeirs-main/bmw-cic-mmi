@@ -10,7 +10,7 @@ int main(void)
     for (int iphone = 0; iphone <= 1; ++iphone)
         for (int hung = 0; hung <= 1; ++hung)
             for (int rtl = 0; rtl <= 1; ++rtl)
-                for (int preference = 0; preference <= 2; ++preference) {
+                for (int preference = 0; preference <= 3; ++preference) {
                     const int observed = cpl_auto_select(iphone, hung, rtl, preference);
                     const int expected = iphone || hung ? CPL_AUTO_USB :
                                          rtl && preference != CPL_WIRELESS_AA ? CPL_AUTO_WIFI : CPL_AUTO_NONE;
@@ -39,7 +39,7 @@ int main(void)
             for (int pref = -1; pref <= 3; ++pref)
                 assert(cpl_auto_idle_revoke(target, seen, pref) ==
                     (target == CPL_AUTO_WIFI && !seen &&
-                     pref != CPL_WIRELESS_STANDALONE && pref != CPL_WIRELESS_CARPLAY));
+                     pref != CPL_WIRELESS_STANDALONE && pref != CPL_WIRELESS_CARPLAY && pref != CPL_WIRELESS_HANDOFF));
     /* Transport switches are held, not consumed, until teardown is
      * complete. Same-transport re-enumeration cannot preempt or undo a
      * manual Disconnect. A missing target cancels any queued arrival. */
@@ -68,6 +68,6 @@ int main(void)
     assert(cpl_retry_due(&r,CPL_AUTO_USB,3999) == CPL_AUTO_USB); /* wrap */
     cpl_retry_clear(&r); /* user Disconnect or Auto-off */
     assert(!cpl_retry_due(&r,CPL_AUTO_USB,9000));
-    puts("CarPlay auto transport policy: PASS (24 presence/preference combinations + deferred transport + bounded retry)");
+    puts("CarPlay auto transport policy: PASS (32 presence/preference combinations + deferred transport + bounded retry)");
     return 0;
 }

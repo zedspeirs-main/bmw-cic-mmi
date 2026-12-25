@@ -2623,6 +2623,13 @@ static int do_connect(void* app, int automatic) {
         ui(app, MODEL_STATUS, CPL_MSG_CLOSING_WAIT);
         return 0;
     }
+    /* A new speculative wireless window is not a new user request.
+     * Keep manual Disconnect effective until Connect or Auto-open on. */
+    if(automatic && g_ao_target==CPL_AUTO_WIFI && g_bye){
+        ao_cancel("auto-open: wireless manually disconnected");
+        radio_retry_clear();
+        return 0;
+    }
     g_usb_again = 0; g_bye = 0;
     if (!load_lib(app)) { if (automatic) ao_cancel("auto-open: libcicplay not loaded"); return 0; }
     if (g_logs) mkdir(CPL_LOGDIR, 0755);
@@ -4112,6 +4119,7 @@ static int ao_trigger(int target, int recovery = 0) {
     if (target == CPL_AUTO_NONE || !g_cp_auto_target ||
         !cpl_auto_matches(target, g_cp_auto_target())) return 0;
     if (!recovery && (g_ao_off || g_ao_need_unplug)) return 0;
+    if (target == CPL_AUTO_WIFI && g_bye) return 0;
     if (g_cp_polling || g_ao_running || auto_busy_control()) return 0;
     int other = foreign_live();
     if (other) {
@@ -4234,6 +4242,7 @@ static void hmi_on_auto(void* app) {
     if (is_off) {
         if (!g_ao_running) unlink(CPL_AUTO_MARK);
         unlink(CPL_AUTO_OFF);
+        g_bye = 0;
         g_ao_off = 0; g_ao_crash = 0; g_ao_fails = 0; g_ao_usb_tries = 0; g_ao_lib_failed = 0;
         clog("Auto-open on");
     } else {

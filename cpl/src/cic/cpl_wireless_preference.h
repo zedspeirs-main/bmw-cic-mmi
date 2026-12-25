@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "cpl_auto_policy.h"
+#include "../../../shared/projection_probe_window.h"
 
 static inline int cpl_pref_dir_ok(const struct stat *s, int private_dir)
 {
@@ -39,5 +40,14 @@ static inline int cpl_wireless_preference(const char *aa_dir, const char *cp_sta
         !cpl_pref_file_ok(cp_state, "bt_bonds.txt", 1))
         return CPL_WIRELESS_AA;
     return CPL_WIRELESS_CARPLAY;
+}
+/* The ordinary standalone/explicit CP preference remains unchanged.
+ * An AA-issued window is accepted only with the matched opt-in marker. */
+static inline int cpl_wireless_preference_window(const char *aa,const char *cp,const char *state)
+{
+    int preference=cpl_wireless_preference(aa,state);
+    if(preference==CPL_WIRELESS_AA&&mmi_dual_probe_enabled(aa,cp,state)&&
+       mmi_window_present(MMI_CP_WINDOW_NAME))return CPL_WIRELESS_HANDOFF;
+    return preference;
 }
 #endif

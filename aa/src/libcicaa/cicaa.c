@@ -24,6 +24,7 @@
 #include <pthread.h>
 #include "aa_core.h"
 #include "../../../shared/projection_claim.h"
+#include "../../../shared/projection_probe_window.h"
 #include "aa_usb.h"
 #ifndef CICAA_SDK_FREE
 #include "cic_entropy.h"
@@ -94,6 +95,20 @@ static void yield_other_phone(void)
     if(!g_radio_cancel&&!g_launch_uncertain){
         g_other_hold.since=connection_ms();g_other_hold.active=1;
         snprintf(g_result,sizeof g_result,"iPhone detected; waiting for CarPlay");
+    }
+    pthread_mutex_unlock(&g_start_lock);
+}
+/* Offer CarPlay a bounded admission opportunity only after a natural
+ * AA wireless bootstrap timeout and complete child cleanup. No active
+ * projection is interrupted. The current AA claim is still held here. */
+static void yield_wireless_probe(void)
+{
+    pthread_mutex_lock(&g_start_lock);
+    if(!g_radio_cancel&&!g_launch_uncertain&&g_projection_claim>=0&&
+       mmi_dual_probe_enabled(AAP_DIR "/radio","/mnt/hbdebug/cpl","/mnt/hbdebug/cpl/state")&&
+       mmi_window_open(MMI_CP_WINDOW_NAME)){
+        g_other_hold.since=connection_ms();g_other_hold.active=1;
+        snprintf(g_result,sizeof g_result,"Waiting for wireless CarPlay discovery");
     }
     pthread_mutex_unlock(&g_start_lock);
 }
@@ -321,6 +336,8 @@ launch_done:
         if(g_auto_monitor){aa_usb_close();g_auto_monitor=0;}
         if(g_auto_yield_other)yield_other_phone();
         else if(radio->automatic&&g_auto_switch)request_handoff();
+        else if(radio->background&&radio->mode==AA_MODE_AUTO&&err==AA_WL_TIMEOUT)
+            yield_wireless_probe();
         free(radio);
     }else
 #endif
@@ -380,6 +397,10 @@ static int start_worker(void *arg)
         return rc==MMI_CLAIM_BUSY ? 2 : -1;
     }
 #ifdef CICAA_EXPERIMENTAL_RADIO
+    /* Manual AA or the expiry of its own retry gap wins only after taking
+     * the projection claim. Never clear a window while CP owns the radio. */
+    mmi_window_close(MMI_CP_WINDOW_NAME);
+    g_other_hold.active=0;
     g_radio_selected=g_radio_pending=arg!=0;g_radio_cancel=0;g_auto_handoff=0;
 #endif
     aa_projection_evidence_set(MMI_UNKNOWN, MMI_WAITING);

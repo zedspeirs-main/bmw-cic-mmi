@@ -18,14 +18,16 @@ enum cpl_start_result {
 enum cpl_wireless_priority {
     CPL_WIRELESS_STANDALONE = 0,
     CPL_WIRELESS_AA = 1,
-    CPL_WIRELESS_CARPLAY = 2
+    CPL_WIRELESS_CARPLAY = 2,
+    CPL_WIRELESS_HANDOFF = 3
 };
 static inline int cpl_auto_select(int iphone, int wired_hung, int rtl,
                                   int wireless_priority)
 {
     if (iphone || wired_hung) return CPL_AUTO_USB;
     if (rtl && (wireless_priority == CPL_WIRELESS_STANDALONE ||
-                wireless_priority == CPL_WIRELESS_CARPLAY)) return CPL_AUTO_WIFI;
+                wireless_priority == CPL_WIRELESS_CARPLAY ||
+                wireless_priority == CPL_WIRELESS_HANDOFF)) return CPL_AUTO_WIFI;
     return CPL_AUTO_NONE;
 }
 static inline int cpl_auto_matches(int requested, int observed)
@@ -65,6 +67,7 @@ static inline int cpl_auto_idle_revoke(int target, int phone_seen, int preferenc
 {
     return target == CPL_AUTO_WIFI && !phone_seen &&
            preference != CPL_WIRELESS_STANDALONE &&
-           preference != CPL_WIRELESS_CARPLAY;
+           preference != CPL_WIRELESS_CARPLAY &&
+           preference != CPL_WIRELESS_HANDOFF;
 }
 #endif
