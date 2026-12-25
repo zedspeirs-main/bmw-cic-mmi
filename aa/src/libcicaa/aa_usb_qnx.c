@@ -295,8 +295,7 @@ int aa_usb_inventory_snapshot(void)
     if(!g_conn||g_inventory_overflow)devices=AA_DEVICE_UNKNOWN;
     else for(i=0;i<g_ninst;i++){
         usbd_device_instance_t *d=&g_inst[i];
-        if(aa_is_radio(d->ident.vendor,d->ident.device))devices|=AA_DEVICE_RADIO;
-        else if(aa_phone_hint(d->ident.vendor,d->ident.device,d->ident.dclass,d->iface))devices|=AA_DEVICE_PHONE;
+        devices|=aa_usb_inventory_flag(d->ident.vendor,d->ident.device,d->ident.dclass,d->iface);
     }
     pthread_mutex_unlock(&g_mx);
     return devices;

@@ -271,6 +271,11 @@ static unsigned (*g_aa_evidence)(void) = 0;
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
 typedef int (*fn_auto_start)(const char*const*,int);
 static fn_auto_start g_aa_start_auto=0;
+typedef int (*fn_auto_intent)(const char*const*,int,int);
+static fn_auto_intent g_aa_start_intent=0;
+static fn_int g_aa_auto_wait=0;
+static int g_aa_defer_media=0; /* published before starting the poll thread */
+
 static fn_int g_aa_handoff_pending=0, g_aa_transport_state214=0;
 static bool g_native_backend=false;
 #ifdef AAP_COMPAT_HMI
@@ -310,7 +315,8 @@ static bool transport_ready() {
         file_exists(AAP_RADIO_LAUNCH) && file_exists(AAP_RADIO_PROVIDER) &&
         file_exists(AAP_RADIO_SUPERVISOR);
 }
-static int start_selected() {
+static int start_selected(bool background) {
+    g_aa_defer_media=0;
     if(transport_mode()==1||!radio_paired())return g_aa_start();
     if(!transport_ready()||!g_native_backend)return -1;
     if(!g_aa_start_auto)return -1;
@@ -319,6 +325,13 @@ static int start_selected() {
         AAP_DIR "/radio/owner.lock", "paired", "auto",
         "4de17a0052cb11e6bdf40800200c9a66", "5", "BMW-CIC-MMI",
         AAP_DIR "/radio/firmware", AAP_RADIO_BONDS, "5288"};
+    /* Only the matched future backend may request a background probe.
+     * Legacy 0.2.14 launchers keep their original ABI and behavior. */
+    if(background && transport_mode()==0 && g_aa_start_intent && g_aa_auto_wait && g_aa_evidence){
+        int rc=g_aa_start_intent(args,0,1);
+        if(rc==0)g_aa_defer_media=1;
+        return rc;
+    }
     return g_aa_start_auto(args,transport_mode());
 }
 #endif
@@ -1109,6 +1122,9 @@ static int iba_queue() {
  *    rejected HMI jobs may retry after 250 ms. Never after explicit Disconnect.
  * The connection calls must run on the HMI thread: same executor as iba_queue(), own runnable. */
 static bool onConnect(void* obj, const bmw::Parcel&);
+static bool connect_request(void* obj, const bmw::Parcel&, bool background);
+static void keys_install();
+
 static unsigned long g_aux_run[16], g_aux_run_vt[12], g_aux_parcel[16];
 static unsigned long g_aux_mtx[16];
 static int g_aux_mtx_ok = 0, g_aux_pending = 0, g_speech_have = 0;
@@ -1193,7 +1209,7 @@ static void aux_cb(void* epoch, int, void* runnable) {
         native_overlay_tick();
         pthread_mutex_lock(g_aux_mtx); int connect = g_aux_job_connect; g_aux_job_connect = 0; pthread_mutex_unlock(g_aux_mtx);
         if (connect) {
-            if (g_app && autoconnect_ready()) { alog("autoconnect"); onConnect(g_app, *reinterpret_cast<const bmw::Parcel*>(g_aux_parcel)); }
+            if (g_app && autoconnect_ready()) { alog("autoconnect"); connect_request(g_app, *reinterpret_cast<const bmw::Parcel*>(g_aux_parcel),true); }
         }
         speech_apply();
     }
@@ -1220,6 +1236,7 @@ static int autoconnect_ready() {
     int retry=autoconnect_enabled();
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
     bool paired = radio_paired();
+    if(paired && transport_mode()==0 && g_aa_start_intent && g_aa_auto_wait && g_aa_evidence && g_aa_auto_wait())return 0;
     if (paired && transport_mode()!=1 && !transport_ready()) return 0;
     bool handoff = paired && g_aa_handoff_pending && g_aa_handoff_pending();
 #ifdef AAP_COMPAT_HMI
@@ -1319,6 +1336,9 @@ struct NativeBackend {
         if (str_eq(s, "Player started.")) {
             g_live_disp = 1; ++g_display_serial; alog("display ON");
             if (g_live_user && !g_user_off) {
+#ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
+                if(g_aa_defer_media)keys_install();
+#endif
                 g_resume.display_started(); app->triggerEvent(EVENT_OPEN_AA);
             }
         }
@@ -1490,7 +1510,12 @@ static void* aa_poll_thread(void*) {
     unsigned seen_retry = g_resume_serial;
     keymap_load();
     alog("=== AA session ===");
-    if (!dsp_patch_ensure()) { ui(app, MODEL_STATUS, "Could not load the patched DSP (reinstall)"); }
+    bool defer_media=false;
+#ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
+    defer_media=g_aa_defer_media!=0;
+#endif
+    bool media_attempted=!defer_media, media_ready=!defer_media;
+    if (media_attempted && !dsp_patch_ensure()) { ui(app, MODEL_STATUS, "Could not load the patched DSP (reinstall)"); }
     unsigned long last_status = (unsigned long)mono_ms() - 1000UL;
     const struct timespec poll = {0, 200000000};
     while (app) {
@@ -1518,6 +1543,20 @@ static void* aa_poll_thread(void*) {
         int proj = g_aa_proj ? g_aa_proj() : 1;
         int user_wants = g_live_user && !g_user_off;
         int want = user_wants && proj;
+        /* The new automatic probe can yield to CarPlay before AA starts.
+         * Do not change the DSP solely because a USB/radio device appeared.
+         * Require evidence from this session as well as video configuration;
+         * a stale shared-memory ring alone must not trigger preparation. */
+        if(!media_attempted && want && g_aa_evidence){
+            unsigned ev=g_aa_evidence();
+            if(mmi_evidence_valid(ev,MMI_AA) && MMI_PHASE(ev)>=MMI_SCREEN_READY &&
+                MMI_PHASE(ev)<=MMI_VIDEO && live_video_ready() && g_aa_busy()){
+                media_attempted=true;
+                media_ready=dsp_patch_ensure()!=0;
+                if(!media_ready)ui(app,MODEL_STATUS,"Could not load the patched DSP (reinstall)");
+            }
+        }
+        if(!media_ready || !g_aa_busy())continue;
         unsigned retry = g_resume_serial;
         if (retry != seen_retry && demand.manual_retry(auto_busy_control(), g_live_disp))
             seen_retry = retry;
@@ -1548,7 +1587,10 @@ static void* aa_poll_thread(void*) {
 }
 static void location_activate(bmw::PluginApp* app);
 static void keys_install();
-static bool onConnect(void* obj, const bmw::Parcel&) {
+static bool onConnect(void* obj, const bmw::Parcel& parcel) {
+    return connect_request(obj,parcel,false);
+}
+static bool connect_request(void* obj, const bmw::Parcel&, bool background) {
     bmw::PluginApp* app = static_cast<bmw::PluginApp*>(obj);
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
     if(g_pair_request.waiting)return true;
@@ -1558,7 +1600,6 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
     language_activate(app);
     status_line(app);
     location_activate(app);
-    keys_install();
     if (g_aa_polling) {             /* AA running in background -> bring it back */
         if (g_resume.native_blocked) return true;
         g_resume.manual_request(g_live_disp);
@@ -1600,6 +1641,8 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
         g_aa_cancel_pending = (fn_int)dlsym(h, "cicaa_cancel_wireless_pending");
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
         g_aa_start_auto=(fn_auto_start)dlsym(h,"cicaa_start_auto");
+        g_aa_start_intent=(fn_auto_intent)dlsym(h,"cicaa_start_auto_intent");
+        g_aa_auto_wait=(fn_int)dlsym(h,"cicaa_auto_admission_wait");
         g_aa_handoff_pending=(fn_int)dlsym(h,"cicaa_auto_handoff_pending");
         g_aa_transport_state214=g_native_backend?(fn_int)dlsym(h,"cicaa_transport_state"):0;
 #endif
@@ -1616,15 +1659,22 @@ static bool onConnect(void* obj, const bmw::Parcel&) {
     /* Audio negotiation is per session, not per page refresh or display resume. */
     g_iba_keep_audio = file_exists(AAP_AAUDIO_ON);
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
-    int rc = start_selected();
+    int rc = start_selected(background);
 #else
+    (void)background;
     int rc = g_aa_start();
 #endif
     if (rc != 0) {
         ui(app, MODEL_STATUS, rc == 1 ? "Already running" :
-            rc == 2 ? (g_lang==AAP_HU ? "Másik kapcsolat aktív" : "Projection busy") : "Error starting AA");
+            rc == 2 ? (g_lang==AAP_HU ? "Másik kapcsolat aktív" : "Projection busy") :
+            rc == 3 ? (g_lang==AAP_HU ? "Várakozás CarPlayre" : "Waiting for CarPlay") : "Error starting AA");
         return true;
     }
+#ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
+    if(!g_aa_defer_media)keys_install();
+#else
+    keys_install();
+#endif
     g_resume.begin(); g_native_overlay.reset(); g_live_user = 1; g_aa_polling = 1;
     native_overlay_tick();
     if (spawn(&aa_poll_thread) != 0) { if (g_aa_cancel_pending) g_aa_cancel_pending(); g_resume.cancel(); g_native_overlay.reset(); g_live_user = 0; g_aa_polling = 0; ui(app, MODEL_STATUS, "Error creating thread"); return true; }

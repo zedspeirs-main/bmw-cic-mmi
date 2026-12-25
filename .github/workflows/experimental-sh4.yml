@@ -34,6 +34,7 @@ jobs:
           sh aa/tests/run_native_overlay_resume_tests.sh
           sh aa/tests/run_audio_interrupt_resume_tests.sh
           sh aa/tests/run_pair_request_tests.sh
+          sh aa/tests/run_usb_platform_policy_tests.sh
       - name: Compile experimental SH4 HMI against link-only stubs
         run: |
           python3 aa/tools/build_sdk_free.py --experimental --alpha-hungarian --auto-transport --compat-hmi
