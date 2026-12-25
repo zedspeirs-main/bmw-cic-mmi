@@ -214,7 +214,8 @@ def main():
         if args.auto_transport and not args.compat_hmi:
             xml=ET.parse(ROOT/"src/plugin/AAPlugin.xml")
             root=xml.getroot().find("pluginApp")
-            root.set("text","BMW CIC MMI")
+            # BMWS CIC is the product name; keep distinct projection menu entries.
+            root.set("text","Android Auto")
             ET.SubElement(root.find("actions"),"raAction",id="192")
             ET.SubElement(root.find("models"),"raDataModel",id="246")
             ET.SubElement(root.find("actions"),"raAction",id="193")
