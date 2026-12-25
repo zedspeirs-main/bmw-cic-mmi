@@ -293,3 +293,26 @@ session/transport status from the optional evidence export. Older
 backends, other languages, enabled diagnostics, and terminal results
 retain existing behavior. Host contract and concurrency test:
 `sh cpl/tests/run_projection_claim_tests.sh`.
+
+### Deferred transport changes and legacy AA protection
+
+The automatic CarPlay watcher retains a newly eligible USB/Wi-Fi target
+while the previous session or its HMI player is still closing. It does
+not interrupt a running session. An arrival is consumed only when
+posted, admitted to the existing bounded busy-retry path, rejected
+terminally, duplicated on the active transport, or made ineligible;
+the disconnect/unplug gate still suppresses the previous transport.
+
+Both manual Connect and the actual delayed automatic HMI job now check
+for a foreign live-video reader before starting the backend or
+installing session hooks. This is a conservative compatibility guard
+for the deployed AA 0.2.14 radio/runtime and later HMI-only updates:
+absence of a live video reader is **not** proof that a legacy AA
+backend has ended. Cooperative projection claims, radio leases and
+ownership checks are still required. No forced session preemption or
+automatic cross-platform wireless selection is added.
+
+Host tests: `sh cpl/tests/run_cpl_auto_policy_tests.sh`.
+CarPlay policy, Bluetooth, lease, claim and evidence tests plus the
+32-bit HMI declaration syntax check run in the CarPlay host CI workflow.
+These are not a QNX target build or in-car validation.

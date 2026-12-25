@@ -33,6 +33,25 @@ static inline int cpl_auto_matches(int requested, int observed)
     return (requested == CPL_AUTO_USB || requested == CPL_AUTO_WIFI) &&
            requested == observed;
 }
+/* Watcher admission: preserve a new transport arrival while the old
+ * session/route closes, but do not preempt a running session or retry
+ * the same transport which the user just disconnected. */
+enum cpl_pending_action {
+    CPL_PENDING_DROP = 0,
+    CPL_PENDING_WAIT = 1,
+    CPL_PENDING_START = 2
+};
+static inline int cpl_auto_pending_action(int target, int active_target,
+                                          int in_flight, int need_unplug,
+                                          int worker_busy, int cooldown_ready)
+{
+    if (!cpl_auto_matches(target, target)) return CPL_PENDING_DROP;
+    if (in_flight)
+        return target == active_target ? CPL_PENDING_DROP : CPL_PENDING_WAIT;
+    if (need_unplug) return CPL_PENDING_DROP;
+    if (worker_busy || !cooldown_ready) return CPL_PENDING_WAIT;
+    return CPL_PENDING_START;
+}
 /* Wireless adapter presence is not a confirmed projection. For automatic
  * Wi-Fi starts keep the HMI media path idle until the receiver has video.
  * Manual and USB starts preserve the existing parallel initialization. */

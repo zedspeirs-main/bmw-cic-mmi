@@ -2588,6 +2588,20 @@ static int do_connect(void* app, int automatic) {
         if (automatic) ao_cancel("auto-open: no HmiMain profile");
         return 0;
     }
+    /* Also guard manual Connect and recheck delayed automatic jobs here.
+     * Deployed older AA runtimes may not participate in the backend claim.
+     * A live foreign reader is positive evidence to refuse before taking
+     * hooks, starting the backend or changing the DSP/audio route. */
+    if (!g_cp_polling) {
+        int other = foreign_live();
+        if (other) {
+            clog_val("Connect refused: foreign video reader", other);
+            ui(app, MODEL_STATUS, CPL_MSG_LIVE_OTHER);
+            if (automatic && !g_ao_recovery) radio_retry_busy(g_ao_target);
+            if (automatic) ao_cancel("auto-open: foreign video still running");
+            return 0;
+        }
+    }
     location_activate(app);
     if (g_cp_polling) {             /* running in the background -> bring it back */
         if (automatic) { ao_cancel("auto-open: session already running"); return 0; }
@@ -4092,19 +4106,22 @@ static void keys_restore() {
  *  - CPL_AUTO_MAX_FAILS automatic starts in a row without a picture pause it until
  *    the Auto-open button is pressed (a phone that fails every time would otherwise
  *    be retried at each re-enumeration). */
-static void ao_trigger(int target, int recovery = 0) {
+/* Return 1 when an arrival has been consumed by a posted job, a bounded
+ * busy retry, or a terminal failure. A closing worker is not consumption. */
+static int ao_trigger(int target, int recovery = 0) {
     if (target == CPL_AUTO_NONE || !g_cp_auto_target ||
-        !cpl_auto_matches(target, g_cp_auto_target())) return;
-    if (!recovery && (g_ao_off || g_ao_need_unplug)) return;
-    if (g_cp_polling || g_ao_running || auto_busy_control()) return;
+        !cpl_auto_matches(target, g_cp_auto_target())) return 0;
+    if (!recovery && (g_ao_off || g_ao_need_unplug)) return 0;
+    if (g_cp_polling || g_ao_running || auto_busy_control()) return 0;
     int other = foreign_live();
     if (other) {
         if (!recovery) radio_retry_busy(target);
-        return;
+        return 1;
     }
-    if (!touch(CPL_AUTO_MARK, 1)) { clog("auto-open: cannot write the marker, not starting"); return; }
+    if (!touch(CPL_AUTO_MARK, 1)) { clog("auto-open: cannot write the marker, not starting"); return 1; }
     g_ao_target = target; g_ao_recovery = recovery; g_ao_running = 1; g_ao_trigger_ms = mono_ms();
     if (!hmi_post(JOB_CONNECT_AUTO)) ao_cancel("auto-open: HMI executor refused");
+    return 1;
 }
 static int ao_eval() {
     if (!iba_profile_select() || !g_iba_marshal_ok) return AO_NOHMI;
@@ -4160,11 +4177,13 @@ static void hmi_ao_loop(volatile int* quit_flag) {
                 (target == CPL_AUTO_NONE || target != g_ao_last_target))
                 g_ao_need_unplug = 0;
             if (pending) {
-                if (g_cp_polling || g_ao_running || g_ao_need_unplug) pending = 0;
-                else if ((unsigned long)(mono_ms() - g_ao_last_end) >= (unsigned long)CPL_AUTO_COOLDOWN_MS || !g_ao_last_end) {
-                    pending = 0;
-                    ao_trigger(target);
-                }
+                int action = cpl_auto_pending_action(target,
+                    g_ao_running ? g_ao_target : g_ao_last_target,
+                    g_cp_polling || g_ao_running, g_ao_need_unplug,
+                    auto_busy_control(),
+                    !g_ao_last_end || (unsigned long)(mono_ms() - g_ao_last_end) >= (unsigned long)CPL_AUTO_COOLDOWN_MS);
+                if (action == CPL_PENDING_DROP) pending = 0;
+                else if (action == CPL_PENDING_START && ao_trigger(target)) pending = 0;
             }
             if (!g_cp_polling && !g_ao_running && !g_ao_need_unplug) {
                 int retry = radio_retry_due(target);

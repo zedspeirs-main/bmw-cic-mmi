@@ -1,0 +1,39 @@
+name: CarPlay host regression checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/carplay-radio-lease]
+    paths:
+      - 'cpl/**'
+      - 'shared/**'
+      - '.github/workflows/carplay-host.yml'
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'cpl/**'
+      - 'shared/**'
+      - '.github/workflows/carplay-host.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  carplay-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Run CarPlay policy and cooperative ownership tests
+        run: |
+          set -eu
+          for script in cpl/tests/run_*tests.sh; do
+            sh "$script"
+          done
+      - name: Check 32-bit HMI declarations
+        run: |
+          g++ -m32 -D__QNX__ -std=gnu++98 -fno-exceptions -fno-rtti \
+              -fsyntax-only -I cpl/src/plugin -I cpl/src/cic cpl/src/plugin/cpl_hmi.cpp

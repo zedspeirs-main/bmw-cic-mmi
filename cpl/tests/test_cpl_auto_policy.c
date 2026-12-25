@@ -40,6 +40,18 @@ int main(void)
                 assert(cpl_auto_idle_revoke(target, seen, pref) ==
                     (target == CPL_AUTO_WIFI && !seen &&
                      pref != CPL_WIRELESS_STANDALONE && pref != CPL_WIRELESS_CARPLAY));
+    /* Transport switches are held, not consumed, until teardown is
+     * complete. Same-transport re-enumeration cannot preempt or undo a
+     * manual Disconnect. A missing target cancels any queued arrival. */
+    assert(cpl_auto_pending_action(CPL_AUTO_USB,CPL_AUTO_WIFI,1,0,1,0)==CPL_PENDING_WAIT);
+    assert(cpl_auto_pending_action(CPL_AUTO_USB,CPL_AUTO_WIFI,0,0,1,0)==CPL_PENDING_WAIT);
+    assert(cpl_auto_pending_action(CPL_AUTO_USB,CPL_AUTO_WIFI,0,0,0,0)==CPL_PENDING_WAIT);
+    assert(cpl_auto_pending_action(CPL_AUTO_USB,CPL_AUTO_WIFI,0,0,0,1)==CPL_PENDING_START);
+    assert(cpl_auto_pending_action(CPL_AUTO_WIFI,CPL_AUTO_USB,1,0,1,1)==CPL_PENDING_WAIT);
+    assert(cpl_auto_pending_action(CPL_AUTO_WIFI,CPL_AUTO_WIFI,1,0,0,1)==CPL_PENDING_DROP);
+    assert(cpl_auto_pending_action(CPL_AUTO_WIFI,CPL_AUTO_WIFI,0,1,0,1)==CPL_PENDING_DROP);
+    assert(cpl_auto_pending_action(CPL_AUTO_NONE,CPL_AUTO_WIFI,1,0,0,1)==CPL_PENDING_DROP);
+    assert(cpl_auto_pending_action(99,CPL_AUTO_NONE,0,0,0,1)==CPL_PENDING_DROP);
     struct cpl_auto_retry r = {CPL_AUTO_NONE,0,0};
     assert(cpl_retry_busy(&r,CPL_AUTO_WIFI,1000));
     assert(!cpl_retry_due(&r,CPL_AUTO_WIFI,5999));
@@ -56,6 +68,6 @@ int main(void)
     assert(cpl_retry_due(&r,CPL_AUTO_USB,3999) == CPL_AUTO_USB); /* wrap */
     cpl_retry_clear(&r); /* user Disconnect or Auto-off */
     assert(!cpl_retry_due(&r,CPL_AUTO_USB,9000));
-    puts("CarPlay auto transport policy: PASS (24 presence/preference combinations + bounded retry)");
+    puts("CarPlay auto transport policy: PASS (24 presence/preference combinations + deferred transport + bounded retry)");
     return 0;
 }
