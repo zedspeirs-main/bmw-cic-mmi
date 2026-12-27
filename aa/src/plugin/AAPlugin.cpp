@@ -1965,7 +1965,9 @@ static bool onPhoneFocus(void* obj,const KeyMap&){
 static bool onPhoneNext(void* obj,const bmw::Parcel&){
     bmw::PluginApp* app=static_cast<bmw::PluginApp*>(obj);
     if(phone_refresh(app)&&g_phone_data[0]){
-        g_phone_index=(g_phone_index+1)%g_phone_data[0];phone_render(app);
+        /* Bounded 0..7 cursor: avoid an SH4 signed-division libgcc import. */
+        if(++g_phone_index>=g_phone_data[0])g_phone_index=0;
+        phone_render(app);
     }return true;
 }
 static bool phone_apply(void* obj,int op){
