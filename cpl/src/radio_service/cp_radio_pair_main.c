@@ -1,4 +1,4 @@
-/* Explicit, local terminal enrollment; separate from radio/HMI runtime. */
+/* Explicit local terminal device management and enrollment; separate from radio/HMI runtime. */
 #include "bt_pairing.h"
 #include "bt_pair_store.h"
 #include "cic/usb_rtl8821cu_qnx.h"
@@ -84,6 +84,46 @@ static int64_t now_ms(void)
     struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return -1;
     return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;
 }
+/* Trusted local terminal management, with the same lock as enrollment and
+ * provider. No USB access; never return a Bluetooth link key. */
+static int manage(int argc,char **argv)
+{
+    uint8_t peers[BT_PAIR_MAX_SAVED][6],selected[6],peer[6];
+    int lock=-1,n,mode,i,rc=1;
+    const char *op=argv[1],*dir;
+    int list=!strcmp(op,"--list"),automatic=!strcmp(op,"--auto"),
+        select=!strcmp(op,"--select"),forget=!strcmp(op,"--forget");
+    if((!list&&!automatic&&!select&&!forget)||
+       argc!=((select||forget)?5:4)||argv[2][0]!='/'||argv[3][0]!='/')return 2;
+    dir=argv[3];
+    if((select||forget)&&bt_pair_store_parse_peer(argv[4],peer))return 2;
+    lock=radio_lock_open_range(argv[2],0,2);
+    if(lock<0){radio_diag(2,"Radio busy; disconnect before managing phones.\n");return 1;}
+    if(list){
+        n=bt_pair_store_peers(dir,peers);mode=bt_pair_store_preference(dir,selected);
+        if(n<0||mode<0)goto done;
+        if(radio_diag(1,"MODE=%s\nCOUNT=%d\n",mode?"SELECTED":"AUTO",n))goto done;
+        for(i=0;i<n;i++){
+            const uint8_t *p=peers[i];
+            if(radio_diag(1,"PHONE=%02X:%02X:%02X:%02X:%02X:%02X%s\n",
+                  p[0],p[1],p[2],p[3],p[4],p[5],
+                  mode&&!memcmp(p,selected,6)?" SELECTED":""))goto done;
+        }
+    }else if(automatic){
+        if(bt_pair_store_set_preference(dir,NULL))goto done;
+    }else if(select){
+        if(bt_pair_store_set_preference(dir,peer))goto done;
+    }else{
+        int result=bt_pair_store_forget(dir,peer);
+        if(result==-2)radio_diag(2,"Selected phone: choose --auto or another phone before removal.\n");
+        if(result)goto done;
+    }
+    rc=0;
+done:
+    close(lock);
+    if(rc)radio_diag(2,"Phone management failed. Existing bonds were not replaced.\n");
+    return rc;
+}
 int main(int argc,char **argv)
 {
     struct cp_rtl_qnx *usb=NULL;struct rtl_usb *wifi=NULL;struct bt_hci_usb *bt=NULL;
@@ -91,6 +131,11 @@ int main(int argc,char **argv)
     struct sigaction action;int lock=-1,rc=1;int64_t now;
     struct stat s;
     memset(&action,0,sizeof(action));memset(&bond,0,sizeof(bond));
+    if(argc>=2&&(!strcmp(argv[1],"--list")||!strcmp(argv[1],"--auto")||
+          !strcmp(argv[1],"--select")||!strcmp(argv[1],"--forget"))){
+        if(!isatty(STDIN_FILENO)||!isatty(STDERR_FILENO))return 2;
+        return manage(argc,argv);
+    }
     if(argc==6&&!strcmp(argv[1],"--hmi")){
         struct sockaddr_storage p;socklen_t len=sizeof p,tn=sizeof(int);int type,flags;
         if(getpeername(ui_fd,(struct sockaddr *)&p,&len)||len<2||len>sizeof p||

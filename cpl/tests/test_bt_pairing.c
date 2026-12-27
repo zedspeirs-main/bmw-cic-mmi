@@ -107,6 +107,28 @@ int main(void)
       second.peer[0]=90;assert(bt_pair_store_enroll(temp,&second)<0&&bt_pair_store_count(temp)==BT_PAIR_MAX_SAVED);
       bt_pair_clear(&second,sizeof second);
     }
+    {uint8_t peers[BT_PAIR_MAX_SAVED][6],selected[6],unknown[6]={90,1,1,1,1,1};
+     char pref[128];int n=bt_pair_store_peers(temp,peers);assert(n==BT_PAIR_MAX_SAVED);
+     assert(bt_pair_store_target(temp,selected)==0&&!memcmp(peers[0],selected,6));
+     assert(bt_pair_store_set_preference(temp,unknown)<0);
+     assert(!bt_pair_store_set_preference(temp,b.peer));
+     assert(bt_pair_store_preference(temp,selected)==1&&!memcmp(selected,b.peer,6));
+     assert(bt_pair_store_target(temp,selected)==1&&!memcmp(selected,b.peer,6));
+     assert(bt_pair_store_forget(temp,b.peer)==-2&&bt_pair_store_count(temp)==n);
+     assert(!bt_pair_store_forget(temp,peers[0])&&bt_pair_store_count(temp)==n-1);
+     assert(bt_pair_store_target(temp,selected)==1&&!memcmp(selected,b.peer,6));
+     snprintf(pref,sizeof pref,"%s/bt_preferred.txt",temp);
+     assert(!stat(pref,&st)&&(st.st_mode&0777)==0600);
+     assert(!chmod(pref,0644)&&bt_pair_store_target(temp,selected)<0);
+     assert(bt_pair_store_set_preference(temp,NULL)<0);
+     assert(!chmod(pref,0600)&&!bt_pair_store_set_preference(temp,NULL));
+     assert(bt_pair_store_preference(temp,selected)==0);
+     assert(!symlink(path,pref)&&bt_pair_store_target(temp,selected)<0);
+     assert(bt_pair_store_set_preference(temp,NULL)<0);assert(!unlink(pref));
+     while((n=bt_pair_store_peers(temp,peers))>0)assert(!bt_pair_store_forget(temp,peers[0]));
+     assert(n==0&&access(path,F_OK)<0&&bt_pair_store_target(temp,selected)<0);
+     assert(!bt_pair_store_enroll(temp,&b)&&bt_pair_store_count(temp)==1);
+    }
     assert(!chmod(path,0644)&&bt_pair_store_peer(temp,peer)<0);
     assert(!chmod(path,0600));int fd=open(path,O_WRONLY|O_APPEND);assert(fd>=0&&write(fd,"x",1)==1);close(fd);
     assert(bt_pair_store_peer(temp,peer)<0);assert(bt_pair_store_enroll(temp,&b)<0);unlink(path);rmdir(temp);

@@ -141,7 +141,8 @@ struct cp_radio_session *cp_radio_start(struct rtl_usb *wifi, struct bt_hci_usb 
         !c->stall_ms || c->stall_ms > 60000) return NULL;
     if(c->ephemeral_wifi){
         uint8_t selected[6];
-        if(bt_pair_store_peer(c->bt.state_dir,selected)||memcmp(selected,c->bt_peer,6))return NULL;
+        int mode=bt_pair_store_target(c->bt.state_dir,selected);
+        if(mode<0||memcmp(selected,c->bt_peer,6)||(mode==1&&c->saved_bt))return NULL;
     }
     if(c->saved_bt){
         if(!c->ephemeral_wifi||(count=bt_pair_store_peers(c->bt.state_dir,peers))<=0)return NULL;

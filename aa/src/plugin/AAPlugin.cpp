@@ -307,7 +307,8 @@ static int transport_mode() {
     return usb?1:radio?2:0;
 }
 static bool radio_paired() {
-    return file_exists(AAP_RADIO_ENABLE) && file_exists(AAP_RADIO_READY);
+    return file_exists(AAP_RADIO_ENABLE) && file_exists(AAP_RADIO_READY) &&
+           file_exists(AAP_RADIO_BONDS "/bt_bonds.txt");
 }
 static bool transport_ready() {
     // Explicit lab enable: never activate radio on a stock alpha.

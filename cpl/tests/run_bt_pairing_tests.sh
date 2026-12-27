@@ -13,4 +13,8 @@ $cc $flags ${TEST_CFLAGS:-} -Ishared -Icpl/src -Icpl/src/common \
 $cc $flags ${TEST_CFLAGS:-} -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -Ishared -Icpl/src -Icpl/src/radio_service cpl/tests/test_pair_ui_child.c -o "$work/ui-child"
 "$work/ui-child"
+$cc $flags ${TEST_CFLAGS:-} -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -Ishared -Icpl/src -Icpl/src/radio_service cpl/tests/test_bt_phone_manage.c \
+    cpl/src/radio_service/bt_pair_store.c cpl/src/radio_service/bt_pairing.c -o "$work/manage"
+"$work/manage"
 python3 aa/tests/test_pair_ui.py
