@@ -3,6 +3,9 @@
 #include "aa_tcp.h"
 #include "radio_pair_ui.h"
 #include "aap_paths.h"
+#ifdef CICAA_PHONE_MANAGER
+#include "aa_phone_manage.h"
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -48,7 +51,11 @@ static pid_t launch(char *const a[],int sock)
 }
 int cicaa_pair_begin(void)
 {
+#ifdef CICAA_PHONE_MANAGER
+    char *args[]={AA_PHONE_HELPER,"--hmi",AA_PHONE_LOCK,AAP_DIR "/radio/firmware",AA_PHONE_BONDS,"BMW-CIC-MMI",NULL};
+#else
     char *args[]={AAP_DIR "/radio/cic_radio_pair_ui","--hmi",AAP_DIR "/radio/owner.lock",AAP_DIR "/radio/firmware",AAP_DIR "/radio/bonds","BMW-CIC-MMI",NULL};
+#endif
     int p[2];int64_t now=ms();
     if(child>0||now<0||!secure(args[0])||access(AAP_DIR "/radio/backend21.on",F_OK))return -1;
     if(fcntl(0,F_GETFD)<0||fcntl(1,F_GETFD)<0||fcntl(2,F_GETFD)<0)return -1;

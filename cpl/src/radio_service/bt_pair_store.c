@@ -7,6 +7,8 @@
 #include <fcntl.h>
 #include <errno.h>
 #define ROW 53
+/* Standalone store: no dependency on radio pairing transport. */
+static void store_clear(void *p,size_t n){volatile unsigned char *q=p;while(n--)*q++=0;}
 static int hexval(char c)
 {
     if(c>='0'&&c<='9')return c-'0';
@@ -71,7 +73,7 @@ static int load(const char *dir,struct bt_pair_bond *b)
     }
     rc=(int)(used/ROW);
 done:
-    close(fd);bt_pair_clear(lines,sizeof(lines));return rc;
+    close(fd);store_clear(lines,sizeof(lines));return rc;
 }
 static int write_row(int fd,const struct bt_pair_bond *b)
 {
@@ -82,7 +84,7 @@ static int write_row(int fd,const struct bt_pair_bond *b)
     while(n<ROW){ssize_t w=write(fd,line+n,ROW-n);if(w<0&&errno==EINTR)continue;if(w<=0)goto done;n+=(unsigned)w;}
     rc=0;
 done:
-    bt_pair_clear(line,sizeof line);return rc;
+    store_clear(line,sizeof line);return rc;
 }
 static int publish(const char *dir,const struct bt_pair_bond *rows,int count,int replace)
 {
@@ -114,17 +116,17 @@ static int store(const char *dir,const struct bt_pair_bond *b,int add)
     for(i=0;i<count;i++)if(memcmp(old[i].peer,b->peer,6))rows[n++]=old[i];
     rc=publish(dir,rows,n,count>0);
 clear:
-    bt_pair_clear(old,sizeof old);bt_pair_clear(rows,sizeof rows);return rc;
+    store_clear(old,sizeof old);store_clear(rows,sizeof rows);return rc;
 }
 
 int bt_pair_store_new(const char *dir,const struct bt_pair_bond *b){return store(dir,b,0);}
 int bt_pair_store_enroll(const char *dir,const struct bt_pair_bond *b){return store(dir,b,1);}
-int bt_pair_store_count(const char *dir){struct bt_pair_bond b[BT_PAIR_MAX_SAVED];int n=load(dir,b);bt_pair_clear(b,sizeof b);return n;}
+int bt_pair_store_count(const char *dir){struct bt_pair_bond b[BT_PAIR_MAX_SAVED];int n=load(dir,b);store_clear(b,sizeof b);return n;}
 int bt_pair_store_peer(const char *dir,uint8_t peer[6])
 {
     struct bt_pair_bond b[BT_PAIR_MAX_SAVED];int n=load(dir,b);
     if(n>0&&peer)memcpy(peer,b[0].peer,6);
-    bt_pair_clear(b,sizeof b);return n>0&&peer?0:-1;
+    store_clear(b,sizeof b);return n>0&&peer?0:-1;
 }
 
 int bt_pair_store_peers(const char *dir,uint8_t peers[BT_PAIR_MAX_SAVED][6])
@@ -132,7 +134,7 @@ int bt_pair_store_peers(const char *dir,uint8_t peers[BT_PAIR_MAX_SAVED][6])
     struct bt_pair_bond b[BT_PAIR_MAX_SAVED];int i,n=load(dir,b);
     if(!peers)n=-1;
     for(i=0;i<n;i++)memcpy(peers[i],b[i].peer,6);
-    bt_pair_clear(b,sizeof b);return n;
+    store_clear(b,sizeof b);return n;
 }
 
 /* Preference is metadata only (no link key). A corrupt/stale or insecure
@@ -197,7 +199,7 @@ int bt_pair_store_preference(const char *dir,uint8_t peer[6])
         if(rc==1)memcpy(peer,p,6);
         else if(rc==0)memset(peer,0,6);
     }
-    bt_pair_clear(rows,sizeof rows);return rc;
+    store_clear(rows,sizeof rows);return rc;
 }
 /* Resolve active preference and representative address under radio lock.
  * 0 means auto-any saved peer, 1 means restrict to exact selected peer. */
@@ -212,7 +214,7 @@ int bt_pair_store_target(const char *dir,uint8_t peer[6])
         if(rc==1)memcpy(peer,p,6);
         else if(rc==0)memcpy(peer,rows[0].peer,6);
     }
-    bt_pair_clear(rows,sizeof rows);return rc;
+    store_clear(rows,sizeof rows);return rc;
 }
 int bt_pair_store_set_preference(const char *dir,const uint8_t peer[6])
 {
@@ -240,7 +242,7 @@ done:
     if(fd>=0)close(fd);
     unlink(tmp);
 clear:
-    bt_pair_clear(rows,sizeof rows);return rc;
+    store_clear(rows,sizeof rows);return rc;
 }
 int bt_pair_store_forget(const char *dir,const uint8_t peer[6])
 {
@@ -254,5 +256,5 @@ int bt_pair_store_forget(const char *dir,const uint8_t peer[6])
     memmove(rows+i,rows+i+1,(size_t)(n-i-1)*sizeof rows[0]);
     rc=publish(dir,rows,n-1,1);
 clear:
-    bt_pair_clear(rows,sizeof rows);return rc;
+    store_clear(rows,sizeof rows);return rc;
 }

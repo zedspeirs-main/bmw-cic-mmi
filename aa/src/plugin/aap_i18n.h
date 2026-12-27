@@ -41,6 +41,22 @@ static int aap_lang_select(int cic, int force_hu) {
 
 struct AapText { const char* t[AAP_LANGS]; };
 static const AapText kAapTexts[] = {
+#ifdef AAP_MATCHED_PHONE_MANAGER
+ {{"Saved phones", "Saved phones", "Saved phones", "Saved phones", "Saved phones", "Saved phones", "Saved phones", "Mentett telefonok"}},
+ {{"Use this phone", "Use this phone", "Use this phone", "Use this phone", "Use this phone", "Use this phone", "Use this phone", "Telefon kiválasztása"}},
+ {{"Automatic phone selection", "Automatic phone selection", "Automatic phone selection", "Automatic phone selection", "Automatic phone selection", "Automatic phone selection", "Automatic phone selection", "Automatikus telefonválasztás"}},
+ {{"Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Telefon törlése"}},
+ {{"Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Törlés megerősítése"}},
+ {{"Back", "Back", "Back", "Back", "Back", "Back", "Back", "Vissza"}},
+ {{"No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "Nincs mentett telefon"}},
+ {{"Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Először válaszd le"}},
+ {{"Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Telefonkezelő nem elérhető"}},
+ {{"Selected phone", "Selected phone", "Selected phone", "Selected phone", "Selected phone", "Selected phone", "Selected phone", "Kiválasztott telefon"}},
+ {{"Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Előbb automatikus mód"}},
+ {{"Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Módosítás sikertelen"}},
+ {{"Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Telefon törölve"}},
+ {{"Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Mentve; Csatlakozás"}},
+#endif
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
  {{"Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Autoconnect on", "Automatikus: BE"}},
  {{"Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Autoconnect off", "Automatikus: KI"}},

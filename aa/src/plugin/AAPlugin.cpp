@@ -68,6 +68,9 @@ private:
 
 #include "aap_paths.h"
 #include "aa_radio_profile.h"
+#if defined(AAP_MATCHED_PHONE_MANAGER) && (!defined(AAP_COMPAT_HMI) || !defined(AAP_EXPERIMENTAL_AUTO_TRANSPORT))
+#error Matched phone manager requires the experimental transport and compatible HMI profile
+#endif
 #include "aa_autoconnect.h"
 #include "aa_legacy_transport_status.h"
 #include "../../../shared/projection_status.h"
@@ -131,10 +134,16 @@ enum {
     MODEL_SCREEN = 186,
     ACTION_TRANSPORT = 192, MODEL_TRANSPORT = 246,
     ACTION_PAIR = 193,
-#ifdef AAP_COMPAT_HMI
+#if defined(AAP_COMPAT_HMI) && !defined(AAP_MATCHED_PHONE_MANAGER)
     MODEL_PAIR = 244, MODEL_PAIR_STATUS = 186,
 #else
     MODEL_PAIR = 247, MODEL_PAIR_STATUS = 248,
+#endif
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    PAGE_PHONES=260, ACTION_PHONE_NEXT=195, ACTION_PHONE_SELECT=196,
+    ACTION_PHONE_AUTO=197, ACTION_PHONE_FORGET=198,
+    MODEL_PHONE_NEXT=251, MODEL_PHONE_SELECT=252, MODEL_PHONE_AUTO=253,
+    MODEL_PHONE_FORGET=254, MODEL_PHONE_BACK=255,
 #endif
     MODEL_BTN_FIRST = 240,         /* 240..245: button labels, same order as kBtnText */            /* "Screen: <mode>[ | Logs ON]" line */
     PAGE_MAIN = 10, PAGE_MAIN_FIRST = 11,
@@ -1693,6 +1702,9 @@ static void status_line(bmw::PluginApp* app) {
     const int configured_audio = file_exists(AAP_AAUDIO_ON);
     static const char* const kBtnText[] = {"Connect", "Disconnect", "Zoom Mode", "Switch Audio", "Logging", "Autoconnect"};
     for (unsigned i = 0; i < sizeof kBtnText / sizeof kBtnText[0]; ++i) ui(app, MODEL_BTN_FIRST + i, kBtnText[i]);
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    ui(app,MODEL_BTN_FIRST+4,"Saved phones");
+#endif
     ui(app, MODEL_BTN_FIRST + 3, configured_audio ? "Audio: Android Auto" : "Audio: CIC source");
     ui(app, MODEL_BTN_FIRST + 5, autoconnect_enabled() ? "Autoconnect on" : "Autoconnect off");
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
@@ -1701,7 +1713,9 @@ static void status_line(bmw::PluginApp* app) {
         ui(app,MODEL_PAIR_STATUS,"Preparing phone pairing...");
         return;
     }
-#ifdef AAP_COMPAT_HMI
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    ui(app,MODEL_PAIR,g_pair_state==2?"Confirm matching code":g_pair_active?"Cancel pairing":"Pair phone");
+#elif defined(AAP_COMPAT_HMI)
     // Exactly the six original buttons and the original status label.
     if(g_pair_active||file_exists(AAP_RADIO_ENABLE)){
         ui(app,MODEL_PAIR,g_pair_state==2?"Confirm matching code":g_pair_active?"Cancel pairing":"Pair phone");
@@ -1736,7 +1750,13 @@ static void status_line(bmw::PluginApp* app) {
     ui(app, MODEL_SCREEN, b);
 }
 static void language_activate(bmw::PluginApp* app);
+#ifdef AAP_MATCHED_PHONE_MANAGER
+static void phone_disarm();
+#endif
 static bool onPageFocus(void* obj, const KeyMap&) {
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    phone_disarm();
+#endif
     alog("main page focus event");
 #ifdef AAP_COMPAT_HMI
     static int marked=0;if(!marked){hmi_checkpoint("HMI_PAGE_FOCUS");marked=1;}
@@ -1829,6 +1849,9 @@ static bool onAuto(void* obj, const bmw::Parcel&) {
 }
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
 
+#ifdef AAP_MATCHED_PHONE_MANAGER
+static int phone_refresh(bmw::PluginApp* app);
+#endif
 static void pair_refresh(bmw::PluginApp* app) {
     if(!g_pair_active||!g_pair_poll)return;
     char code[7];int state=g_pair_poll(code);
@@ -1857,6 +1880,9 @@ static void pair_refresh(bmw::PluginApp* app) {
     }
     alog(success?"pairing succeeded":"pairing failed or cancelled");
     status_line(app);
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    if(success)phone_refresh(app);
+#endif
     ui(app,MODEL_PAIR_STATUS,success?"Phone paired":"Pairing failed or cancelled");
 }
 static int pair_resources_busy() {
@@ -1864,6 +1890,110 @@ static int pair_resources_busy() {
         g_iba.owns_resources()||g_iba_layer||g_iba_source_changed||
         g_iba.pending()||g_live_disp||g_speech_have||g_dsp_pid;
 }
+#ifdef AAP_MATCHED_PHONE_MANAGER
+/* This profile must be installed with a matching backend and pair/provider helpers.
+ * The only data crossing the HMI ABI are addresses and selection metadata. */
+static unsigned char g_phone_data[AA_PHONE_SIZE];
+static int g_phone_index=-1;
+static int g_phone_confirm=0;
+static void phone_disarm(){g_phone_confirm=0;g_phone_data[0]=0;g_phone_index=-1;}
+static unsigned long g_phone_confirm_ms;
+static unsigned char g_phone_confirm_peer[6];
+static int (*g_phone_snapshot)(unsigned char*,unsigned);
+static int (*g_phone_change)(int,const unsigned char*,unsigned);
+static int phone_same(const unsigned char* a,const unsigned char* b){
+    for(int i=0;i<6;i++)if(a[i]!=b[i])return 0;
+    return 1;
+}
+static void phone_copy(unsigned char* a,const unsigned char* b){for(int i=0;i<6;i++)a[i]=b[i];}
+static const unsigned char* phone_current(){
+    return g_phone_index>=0&&g_phone_index<g_phone_data[0]?g_phone_data+8+6*g_phone_index:0;
+}
+static void phone_mac(char* b,const unsigned char* p){
+    const char* hex="0123456789ABCDEF";
+    for(unsigned i=0;i<6;i++){b[3*i]=hex[p[i]>>4];b[3*i+1]=hex[p[i]&15];b[3*i+2]=':';}
+    b[17]=0;
+}
+static int phone_api(){
+    if(!file_exists(AAP_RADIO_ENABLE))return 0;
+    if(g_phone_snapshot&&g_phone_change)return 1;
+    void* h=dlopen(AAP_RADIO_LAUNCH,2);if(!h)return 0;
+    g_phone_snapshot=(int(*)(unsigned char*,unsigned))dlsym(h,"cicaa_phone_snapshot_v1");
+    g_phone_change=(int(*)(int,const unsigned char*,unsigned))dlsym(h,"cicaa_phone_change_v1");
+    return g_phone_snapshot&&g_phone_change;
+}
+static void phone_render(bmw::PluginApp* app){
+    char label[80],mac[18];
+    const unsigned char* p=phone_current();
+    ui(app,MODEL_PHONE_SELECT,"Use this phone");
+    ui(app,MODEL_PHONE_AUTO,"Automatic phone selection");
+    ui(app,MODEL_PHONE_FORGET,g_phone_confirm?"Press again to forget":"Forget this phone");
+    ui(app,MODEL_PHONE_BACK,"Back");
+    if(!p){ui(app,MODEL_PHONE_NEXT,"No saved phone");return;}
+    phone_mac(mac,p);
+    unsigned n=put_int(label,0,g_phone_index+1);label[n++]='/';
+    n=put_int(label,n,g_phone_data[0]);label[n++]=' ';
+    n=put_str(label,n,mac);
+    if(g_phone_data[1]&&phone_same(p,g_phone_data+2))n=put_str(label,n," *");
+    label[n]=0;ui(app,MODEL_PHONE_NEXT,label);
+}
+static int phone_refresh(bmw::PluginApp* app){
+    unsigned char old[6];const unsigned char* p=phone_current();int had=p!=0;
+    if(p)phone_copy(old,p);
+    g_phone_index=-1;g_phone_data[0]=0;g_phone_confirm=0;
+    if(g_pair_active||g_pair_request.waiting){phone_render(app);return 0;}
+    if(pair_resources_busy()){phone_render(app);ui(app,MODEL_PAIR_STATUS,"Disconnect first");return 0;}
+    if(!phone_api()){phone_render(app);ui(app,MODEL_PAIR_STATUS,"Phone manager unavailable");return 0;}
+    int rc=g_phone_snapshot(g_phone_data,sizeof g_phone_data);
+    if(rc||g_phone_data[0]>AA_PHONE_MAX||g_phone_data[1]>1){
+        g_phone_data[0]=0;phone_render(app);
+        ui(app,MODEL_PAIR_STATUS,rc==AA_PHONE_BUSY?"Disconnect first":"Phone manager unavailable");return 0;
+    }
+    if(g_phone_data[0]){
+        g_phone_index=0;
+        for(int i=0;i<g_phone_data[0];i++)
+            if((had&&phone_same(old,g_phone_data+8+6*i))||
+               (!had&&g_phone_data[1]&&phone_same(g_phone_data+2,g_phone_data+8+6*i)))g_phone_index=i;
+    }
+    phone_render(app);
+    ui(app,MODEL_PAIR_STATUS,g_phone_data[1]?"Selected phone":"Automatic phone selection");
+    return 1;
+}
+static bool onPhoneFocus(void* obj,const KeyMap&){
+    bmw::PluginApp* app=static_cast<bmw::PluginApp*>(obj);status_line(app);phone_refresh(app);return false;
+}
+static bool onPhoneNext(void* obj,const bmw::Parcel&){
+    bmw::PluginApp* app=static_cast<bmw::PluginApp*>(obj);
+    if(phone_refresh(app)&&g_phone_data[0]){
+        g_phone_index=(g_phone_index+1)%g_phone_data[0];phone_render(app);
+    }return true;
+}
+static bool phone_apply(void* obj,int op){
+    bmw::PluginApp* app=static_cast<bmw::PluginApp*>(obj);
+    if(g_pair_active||g_pair_request.waiting||pair_resources_busy()){
+        g_phone_confirm=0;phone_render(app);ui(app,MODEL_PAIR_STATUS,"Disconnect first");return true;
+    }
+    const unsigned char* p=phone_current();
+    if(op!=AA_PHONE_AUTO&&!p){phone_refresh(app);return true;}
+    if(op==AA_PHONE_FORGET){
+        unsigned long now=(unsigned long)mono_ms();
+        if(!g_phone_confirm||!phone_same(p,g_phone_confirm_peer)||now-g_phone_confirm_ms>10000){
+            phone_copy(g_phone_confirm_peer,p);g_phone_confirm=1;g_phone_confirm_ms=now;phone_render(app);return true;
+        }
+    }
+    g_phone_confirm=0;
+    if(!phone_api()){phone_render(app);ui(app,MODEL_PAIR_STATUS,"Phone manager unavailable");return true;}
+    g_user_off=1; // keep the radio idle until explicit Connect
+    int rc=g_phone_change(op,op==AA_PHONE_AUTO?0:p,op==AA_PHONE_AUTO?0:6);
+    phone_refresh(app);
+    ui(app,MODEL_PAIR_STATUS,rc==AA_PHONE_SELECTED?"Set automatic before forgetting":rc==AA_PHONE_BUSY?"Disconnect first":
+       rc?"Phone change failed":op==AA_PHONE_FORGET?"Phone forgotten":"Saved; press Connect");
+    return true;
+}
+static bool onPhoneSelect(void* obj,const bmw::Parcel&){return phone_apply(obj,AA_PHONE_SELECT);}
+static bool onPhoneAuto(void* obj,const bmw::Parcel&){return phone_apply(obj,AA_PHONE_AUTO);}
+static bool onPhoneForget(void* obj,const bmw::Parcel&){return phone_apply(obj,AA_PHONE_FORGET);}
+#endif
 static void pair_begin_idle(bmw::PluginApp* app) {
     // All projection resources have been released. The tested launcher
     // additionally arbitrates its own radio lock; never force it open.
@@ -1895,6 +2025,9 @@ static void pair_wait_tick(bmw::PluginApp* app) {
 }
 static bool onPair(void* obj,const bmw::Parcel&) {
     bmw::PluginApp* app=static_cast<bmw::PluginApp*>(obj);
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    phone_disarm();phone_render(app);
+#endif
     if(g_pair_request.waiting){
         g_pair_request.cancel();g_user_off=1;status_line(app);
         ui(app,MODEL_PAIR_STATUS,"Pairing cancelled");return true;
@@ -2199,7 +2332,13 @@ extern "C" void* aap_create(bmw::IDispatcher& dispatcher, const char* name,
     add(app, ACTION_LOGS, &onLogs);
     add(app, ACTION_AUTO, &onAuto);
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
-#ifndef AAP_COMPAT_HMI
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    add(app,ACTION_PAIR,&onPair);
+    add(app,ACTION_PHONE_NEXT,&onPhoneNext);
+    add(app,ACTION_PHONE_SELECT,&onPhoneSelect);
+    add(app,ACTION_PHONE_AUTO,&onPhoneAuto);
+    add(app,ACTION_PHONE_FORGET,&onPhoneForget);
+#elif !defined(AAP_COMPAT_HMI)
     add(app,ACTION_TRANSPORT,&onTransport);
     add(app,ACTION_PAIR,&onPair);
 #endif
@@ -2210,6 +2349,10 @@ extern "C" void* aap_create(bmw::IDispatcher& dispatcher, const char* name,
     app->addHandlerWithMap(AA_SCREEN, 11, vis);
     app->addHandlerWithMap(PAGE_MAIN, 1, page);         /* page opened -> fresh status line */
     app->addHandlerWithMap(PAGE_MAIN_FIRST, 1, page);
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    KeyHandler phones={app,&onPhoneFocus};
+    app->addHandlerWithMap(PAGE_PHONES,1,phones);
+#endif
 #ifdef AAP_COMPAT_HMI
     hmi_checkpoint("HMI_HANDLERS_READY");
 #endif

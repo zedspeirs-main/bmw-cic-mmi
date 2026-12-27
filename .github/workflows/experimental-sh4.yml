@@ -7,6 +7,8 @@ on:
     branches: [feature/carplay-radio-lease]
     paths:
       - 'aa/**'
+      - 'tools/build_aa_backend_sh4.py'
+      - 'cpl/src/radio_service/bt_pair_store.c'
       - 'cpl/src/plugin/hsct_resolve.h'
       - 'shared/**'
       - '.github/workflows/experimental-sh4.yml'
@@ -35,9 +37,13 @@ jobs:
           sh aa/tests/run_audio_interrupt_resume_tests.sh
           sh aa/tests/run_pair_request_tests.sh
           sh aa/tests/run_usb_platform_policy_tests.sh
+          sh aa/tests/run_phone_manage_tests.sh
       - name: Compile experimental SH4 HMI against link-only stubs
         run: |
           python3 aa/tools/build_sdk_free.py --experimental --alpha-hungarian --auto-transport --compat-hmi
+      - name: Compile matched phone-manager HMI
+        run: |
+          python3 aa/tools/build_sdk_free.py --experimental --alpha-hungarian --auto-transport --compat-hmi --phone-manager --out aa/out/phone-manager-experimental
       - name: Save build output for ABI inspection only
         uses: actions/upload-artifact@v4
         with:
@@ -45,5 +51,8 @@ jobs:
           path: |
             aa/out/sdk-free-experimental/AAPlugin.experimental.so
             aa/out/sdk-free-experimental/abi-report.json
+            aa/out/phone-manager-experimental/AAPlugin.experimental.so
+            aa/out/phone-manager-experimental/AAPlugin.xml
+            aa/out/phone-manager-experimental/abi-report.json
           if-no-files-found: error
           retention-days: 7
