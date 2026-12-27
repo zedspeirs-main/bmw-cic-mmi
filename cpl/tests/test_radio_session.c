@@ -243,6 +243,22 @@ int main(void)
             assert(cp_radio_step(s,4)==-1&&cp_radio_failure(s)==CP_RADIO_REVOKED);
             closed(fd);cp_radio_stop(s);
         }
+        /* Most recent bond remains the compatibility selector; older saved
+         * phone can authenticate first in explicitly enabled multi-peer mode. */
+        { struct bt_pair_bond older=bond;
+          older.peer[0]=3;assert(!bt_pair_store_enroll(dir,&older));
+          assert(!bt_pair_store_enroll(dir,&bond));c.saved_bt=1;
+          assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+          s=cp_radio_start((void *)1,(void *)2,&c,fd[0],0);assert(s&&bc.approved_count==2);
+          bc.on_rfcomm_ready(bc.user,&stream,"03:00:00:00:00:00");
+          {struct cp_radio_handoff h;assert(cp_radio_take_handoff(s,&h,1)==1);memset(&h,0,sizeof h);}
+          cp_radio_stop(s);closed(fd);
+          assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+          s=cp_radio_start((void *)1,(void *)2,&c,fd[0],0);assert(s);
+          bc.on_rfcomm_ready(bc.user,&stream,"09:00:00:00:00:00");
+          assert(cp_radio_step(s,1)==-1&&cp_radio_failure(s)==CP_RADIO_REVOKED);
+          closed(fd);cp_radio_stop(s);
+        }
         snprintf(path,sizeof(path),"%s/bt_bonds.txt",dir);unlink(path);rmdir(dir);
     }
     puts("radio session lifecycle: OK");

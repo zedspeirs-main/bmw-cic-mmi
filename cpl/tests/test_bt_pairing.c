@@ -97,9 +97,19 @@ int main(void)
     assert(!stat(path,&st)&&(st.st_mode&0777)==0600);
     assert(!bt_pair_store_peer(temp,peer)&&!memcmp(peer,b.peer,6));
     assert(bt_pair_store_new(temp,&b)<0);
+    { struct bt_pair_bond second=b;uint8_t peers[BT_PAIR_MAX_SAVED][6];
+      second.peer[0]=42;second.key[0]=99;
+      assert(!bt_pair_store_enroll(temp,&second));
+      assert(bt_pair_store_peers(temp,peers)==2&&!memcmp(peers[0],second.peer,6)&&!memcmp(peers[1],b.peer,6));
+      b.key[0]=77;assert(!bt_pair_store_enroll(temp,&b));
+      assert(bt_pair_store_count(temp)==2&&!bt_pair_store_peer(temp,peer)&&!memcmp(peer,b.peer,6));
+      for(unsigned i=2;i<BT_PAIR_MAX_SAVED;i++){second.peer[0]=(uint8_t)(50+i);assert(!bt_pair_store_enroll(temp,&second));}
+      second.peer[0]=90;assert(bt_pair_store_enroll(temp,&second)<0&&bt_pair_store_count(temp)==BT_PAIR_MAX_SAVED);
+      bt_pair_clear(&second,sizeof second);
+    }
     assert(!chmod(path,0644)&&bt_pair_store_peer(temp,peer)<0);
     assert(!chmod(path,0600));int fd=open(path,O_WRONLY|O_APPEND);assert(fd>=0&&write(fd,"x",1)==1);close(fd);
-    assert(bt_pair_store_peer(temp,peer)<0);unlink(path);rmdir(temp);
+    assert(bt_pair_store_peer(temp,peer)<0);assert(bt_pair_store_enroll(temp,&b)<0);unlink(path);rmdir(temp);
     bt_pair_clear(&b,sizeof(b));
     puts("numeric comparison policy, fake HCI worker, authenticated private bond store: OK");
     return 0;

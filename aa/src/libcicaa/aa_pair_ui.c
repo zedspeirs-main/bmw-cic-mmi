@@ -50,7 +50,7 @@ int cicaa_pair_begin(void)
 {
     char *args[]={AAP_DIR "/radio/cic_radio_pair_ui","--hmi",AAP_DIR "/radio/owner.lock",AAP_DIR "/radio/firmware",AAP_DIR "/radio/bonds","BMW-CIC-MMI",NULL};
     int p[2];int64_t now=ms();
-    if(child>0||now<0||!secure(args[0])||access(AAP_DIR "/radio/backend21.on",F_OK)||!access(AAP_DIR "/radio/ready.on",F_OK))return -1;
+    if(child>0||now<0||!secure(args[0])||access(AAP_DIR "/radio/backend21.on",F_OK))return -1;
     if(fcntl(0,F_GETFD)<0||fcntl(1,F_GETFD)<0||fcntl(2,F_GETFD)<0)return -1;
     if(socketpair(AF_UNIX,SOCK_STREAM,0,p))return -1;
     if(p[0]<3||p[1]<3||fcntl(p[0],F_SETFD,FD_CLOEXEC)||fcntl(p[1],F_SETFD,FD_CLOEXEC)||

@@ -49,7 +49,7 @@ static const AapText kAapTexts[] = {
  {{"Connected USB", "Connected USB", "Connected USB", "Connected USB", "Connected USB", "Connected USB", "Connected USB", "Kapcsolódva: USB"}},
  {{"Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Connected wireless", "Kapcsolódva: Wi-Fi"}},
  {{"Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Selecting connection", "Kapcsolat kiválasztása"}},
- {{"Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Telefon párosítása"}},
+ {{"Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Pair phone", "Új telefon párosítása"}},
  {{"Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Confirm matching code", "Egyező kód jóváhagyása"}},
  {{"Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Cancel pairing", "Párosítás megszakítása"}},
  {{"Phone paired", "Phone paired", "Phone paired", "Phone paired", "Phone paired", "Phone paired", "Phone paired", "Telefon párosítva"}},

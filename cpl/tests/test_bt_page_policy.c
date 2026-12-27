@@ -119,6 +119,25 @@ int main(void)
     bt.generic_service=1;
     i=sent;
     assert(bt_stack_page_bonded(&bt,1)==-1 && sent==i);
+    /* Generic AA service accepts only explicitly saved peers, not an
+     * unrelated phone; the first ACL remains exclusive. */
+    memcpy(bt.approved_peer,bt.bonds[0].addr,6);
+    assert(service_peer_allowed(&bt,bt.bonds[0].addr));
+    assert(!service_peer_allowed(&bt,bt.bonds[1].addr));
+    bt.cfg.approved_count=2;
+    memcpy(bt.cfg.approved_peers[0],bt.bonds[0].addr,6);
+    memcpy(bt.cfg.approved_peers[1],bt.bonds[1].addr,6);
+    assert(service_peer_allowed(&bt,bt.bonds[1].addr));
+    assert(!service_peer_allowed(&bt,bt.bonds[2].addr));
+    complete(&bt,0,0x444,3);
+    assert(!bt.connected&&last_op==HCI_OP_DISCONNECT);
+    complete(&bt,0,0x445,2);
+    assert(bt.connected&&bt.acl_handle==0x445&&last_op==HCI_OP_AUTH_REQUESTED);
+    assert(!service_peer_ready(&bt));
+    bt.authenticated=bt.encrypted=1;assert(service_peer_ready(&bt));
+    complete(&bt,0,0x446,1);
+    assert(bt.acl_handle==0x445&&last_op==HCI_OP_DISCONNECT);
+    reset_link_state(&bt);
     pthread_mutex_destroy(&bt.cmd_lock);
     pthread_mutex_destroy(&bt.lock);
     pthread_mutex_destroy(&bt.link_lock);

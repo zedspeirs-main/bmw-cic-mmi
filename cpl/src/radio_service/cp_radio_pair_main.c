@@ -89,7 +89,7 @@ int main(int argc,char **argv)
     struct cp_rtl_qnx *usb=NULL;struct rtl_usb *wifi=NULL;struct bt_hci_usb *bt=NULL;
     struct approval approval={0};struct bt_pair_bond bond;
     struct sigaction action;int lock=-1,rc=1;int64_t now;
-    struct stat s;char target[512];
+    struct stat s;
     memset(&action,0,sizeof(action));memset(&bond,0,sizeof(bond));
     if(argc==6&&!strcmp(argv[1],"--hmi")){
         struct sockaddr_storage p;socklen_t len=sizeof p,tn=sizeof(int);int type,flags;
@@ -103,19 +103,18 @@ int main(int argc,char **argv)
     if(argc!=5||(!ui_mode&&(!isatty(STDIN_FILENO)||!isatty(STDERR_FILENO)))||argv[1][0]!='/'||argv[2][0]!='/'||argv[3][0]!='/'||
        !argv[4][0]||strlen(argv[4])>31||strlen(argv[3])>255||
        lstat(argv[3],&s)||!S_ISDIR(s.st_mode)||s.st_uid!=geteuid()||(s.st_mode&077)){
-        radio_diag(2,"usage (local terminal, empty private bond directory): cic-radio-pair LOCK_FILE FW_DIR BOND_DIR NAME\n");return 2;
+        radio_diag(2,"usage (local terminal, private bond directory): cic-radio-pair LOCK_FILE FW_DIR BOND_DIR NAME\n");return 2;
     }
-    snprintf(target,sizeof(target),"%s/bt_bonds.txt",argv[3]);
-    if(lstat(target,&s)==0||errno!=ENOENT)return 2;
     action.sa_handler=stop;sigemptyset(&action.sa_mask);
     if(sigaction(SIGTERM,&action,NULL)||sigaction(SIGINT,&action,NULL))goto done;
     lock=radio_lock_open_range(argv[1],0,2);if(lock<0)goto done;
+    if(bt_pair_store_count(argv[3])<0)goto done;
     now=now_ms();if(now<0||cancelled(NULL))goto done;
     usb=cp_rtl_qnx_open(now+10000,usb_cancel,&wifi,&bt);
     if(!usb||!bt||cancelled(NULL))goto done;
     if(!ui_mode&&radio_diag(2,"Open Bluetooth settings on the intended phone and select %s. Pairing window: 60 seconds.\n",argv[4]))goto done;
     if(bt_pair_run(bt,argv[4],argv[2],60000,decide,cancelled,&approval,&bond)||cancelled(NULL))goto done;
-    if(bt_pair_store_new(argv[3],&bond))goto done;
+    if(bt_pair_store_enroll(argv[3],&bond))goto done;
     if(!ui_mode)radio_diag(1,"Enrolled Bluetooth peer %02X:%02X:%02X:%02X:%02X:%02X\n",
         bond.peer[0],bond.peer[1],bond.peer[2],bond.peer[3],bond.peer[4],bond.peer[5]);
     rc=0;

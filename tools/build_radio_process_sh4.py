@@ -16,7 +16,7 @@ from check_cic_imports import info,audit
 SOCKET_IMPORTS={"socketpair","getpeername","getsockopt","send","recv"}
 POSIX_IMPORTS={"_exit","_init_libc","open","close","read","write","fcntl",
                "poll","stat64","lstat64","fstat64","geteuid","access","mkstemp",
-               "fchmod","fsync","link","unlink","sigaction","sigemptyset",
+               "fchmod","fsync","link","unlink","rename","sigaction","sigemptyset",
                "sigaddset","sigprocmask","signal","kill","waitpid","fork","execv",
                "pipe","sysconf","lseek","strcpy","strrchr","isatty","tcflush","__divdi3","__moddi3","__umoddi3"}
 def build(a):
@@ -100,7 +100,7 @@ def build(a):
                 raise ValueError(f"{name}: unsupported relocations {sorted(relocs)}")
             syms=symbols(a.prefix,exe,False,False)
             expected=({"cp_radio_start","cp_radio_ipc_attach","cp_projection_listener_open",
-                       "rtl8821c_start_ap","bt_stack_start_service","lwip_socket"} if name.endswith("provider") else ({"main","bt_pair_run","bt_pair_store_new"} if name.endswith("pair") else {"main"}))
+                       "rtl8821c_start_ap","bt_stack_start_service","lwip_socket"} if name.endswith("provider") else ({"main","bt_pair_run","bt_pair_store_enroll"} if name.endswith("pair") else {"main"}))
             if not expected<=syms:raise ValueError("missing program implementation")
             if {"cicplay_start","cp_ctrl_start"}&syms:raise ValueError("legacy radio owner linked")
             libs=[a.libc]+[p for p in (a.socket_lib,a.usb_lib) if p]

@@ -122,7 +122,7 @@ static int configure(struct cp_radio_cfg *c,int argc,char **argv,int fds[3])
     }else if(decode(argv[4],c->bt_peer,6,':')||!mac_ok(c->bt_peer,0))return -1;
     if(!strcmp(argv[5],"auto")){
         if(strcmp(argv[4],"paired"))return -1;
-        c->ephemeral_wifi=1;
+        c->ephemeral_wifi=1;c->saved_bt=1;
     }else if(decode(argv[5],c->wifi_peer,6,':')||!mac_ok(c->wifi_peer,1))return -1;
     if(decode(argv[6],c->service.uuid,16,0)||integer(argv[7],30,&n)||!n)return -1;
     c->service.channel=(uint8_t)n;

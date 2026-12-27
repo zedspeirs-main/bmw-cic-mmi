@@ -394,11 +394,19 @@ static int acl_tx_l2cap(void *user, const uint8_t *pdu, size_t len)
 
 /* ---- RFCOMM + L2CAP callbacks ---- */
 
+static int service_peer_allowed(const struct bt_stack *bt,const uint8_t peer[6])
+{
+    unsigned i;
+    if(!bt->cfg.approved_count)return !memcmp(peer,bt->approved_peer,6);
+    for(i=0;i<bt->cfg.approved_count;i++)if(!memcmp(peer,bt->cfg.approved_peers[i],6))return 1;
+    return 0;
+}
+
 static int service_peer_ready(const struct bt_stack *bt)
 {
     return !bt->generic_service ||
            (bt->connected && bt->authenticated && bt->encrypted &&
-            memcmp(bt->peer_addr, bt->approved_peer, 6) == 0);
+            service_peer_allowed(bt,bt->peer_addr));
 }
 
 static int rfcomm_l2cap_tx(void *user, const uint8_t *frame, size_t len)
@@ -621,7 +629,7 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         LOGI(TAG, "incoming BT connection from %s (link_type=%u)", m, (unsigned)p[9]);
         if (bt->connected || p[9] != 1 ||
             (bt->generic_service && (bt->service_used ||
-                                    memcmp(p_msb, bt->approved_peer, 6) != 0))) {
+                                    !service_peer_allowed(bt,p_msb)))) {
             uint8_t reject[7];
             memcpy(reject, p_le, 6);
             reject[6] = 0x0f; /* rejected due to unacceptable BD_ADDR */
@@ -654,7 +662,7 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
             return;
         if (bt->connected || p[9] != 1 ||
             (bt->generic_service && (bt->service_used ||
-                                    memcmp(p_msb, bt->approved_peer, 6) != 0))) {
+                                    !service_peer_allowed(bt,p_msb)))) {
             uint8_t disc[3] = {(uint8_t)handle, (uint8_t)(handle >> 8), 0x13};
             (void)hci_send_cmd(bt, HCI_OP_DISCONNECT, disc, sizeof(disc));
             return;
@@ -773,7 +781,7 @@ static void handle_hci_event(struct bt_stack *bt, const uint8_t *evt, size_t len
         uint8_t p_msb[6];
         bd_from_le(p, p_msb);
         pthread_mutex_lock(&bt->lock);
-        struct bt_bond *b = (!bt->generic_service || memcmp(p_msb, bt->approved_peer, 6) == 0)
+        struct bt_bond *b = (!bt->generic_service || service_peer_allowed(bt,p_msb))
             ? bond_find_locked(bt, p_msb) : NULL;
         if (b) {
             uint8_t reply[22];
@@ -1067,8 +1075,11 @@ static struct bt_stack *stack_start(struct bt_hci_usb *usb, const struct bt_stac
     pthread_condattr_destroy(&ca);
 
     bonds_load(bt);
-    if (bt->generic_service && !bond_find_locked(bt, bt->approved_peer))
-        goto fail; /* unknown peer: do not advertise or accept connections */
+    if (bt->generic_service) {
+        if (!bond_find_locked(bt, bt->approved_peer)) goto fail;
+        for(unsigned i=0;i<bt->cfg.approved_count;i++)
+            if(!bond_find_locked(bt,bt->cfg.approved_peers[i]))goto fail;
+    } /* unknown peer: do not advertise or accept connections */
 
     if (pthread_create(&bt->evt_thread, NULL, evt_thread_main, bt) != 0)
         goto fail;
@@ -1110,7 +1121,7 @@ struct bt_stack *bt_stack_start_service(struct bt_hci_usb *usb, const struct bt_
     for (i = 0; i < 6; ++i)
         nonzero |= approved_peer[i];
     /* BD_ADDR is not an Ethernet MAC; only reject all-zero placeholder. */
-    if (!nonzero)
+    if (!nonzero || cfg->approved_count>BT_SAVED_SERVICE_MAX)
         return NULL;
     return stack_start(usb, cfg, service, approved_peer);
 }

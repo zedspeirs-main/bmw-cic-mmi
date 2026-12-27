@@ -52,5 +52,7 @@ sys.exit(0 if p==b'Y001234\\n' else 1)
     start("hold");p.cicaa_pair_cancel();assert poll_until({-1})==-1
     start("bad");assert poll_until({-1})==-1
     start("early");assert poll_until({-1})==-1
-    (radio/"ready.on").touch();assert p.cicaa_pair_begin()!=0
+    (radio/"ready.on").touch();start("normal");assert poll_until({2})==2
+    assert p.cicaa_pair_confirm(code.value)==0
+    assert poll_until({4,-1})==4
     print("Pair UI parent: fragmented challenge, exact approval, duplicate launch/approval, cancel, malformed message, premature success, already paired: PASS")
