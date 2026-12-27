@@ -78,11 +78,13 @@ def info(p):
             "needed":needed,"soname":soname,"imports":imports,"exports":exports}
 
 def audit(candidate, libraries):
-    c=info(candidate)
+    return audit_profiles(info(candidate),[info(path) for path in libraries])
+
+def audit_profiles(c,libraries):
+    """Compare interface metadata; callers distinguish ELF from CI profiles."""
     by={}
-    for path in libraries:
-        lib=info(path)
-        if lib["kind"]!=3:raise ValueError("not a shared object: "+str(path))
+    for lib in libraries:
+        if lib["kind"]!=3:raise ValueError("not a shared object: "+lib["path"])
         key=lib["soname"]
         if key in by:raise ValueError("duplicate library SONAME: "+key)
         by[key]=lib
