@@ -37,6 +37,8 @@ jobs:
           submodules: false
       - name: Fetch pinned sources
         run: |
+          # Container root and checkout owner differ. Trust only this runner's checkout.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule update --init --depth 1 aa/third_party/mbedtls
           if [ "${{ matrix.component }}" = radio-processes ]; then
             git submodule update --init --depth 1 cpl/third_party/lwip
