@@ -1,0 +1,42 @@
+name: BMWS installer preview checks
+on:
+  push:
+    branches: [feature/bmws-interactive-installer]
+    paths:
+      - 'installer/bmws-menu/**'
+      - '.github/workflows/bmws-installer-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    timeout-minutes: 10
+    steps:
+      - name: Install host and SH4 compilers
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 gcc libc6-dev gcc-sh4-linux-gnu binutils-sh4-linux-gnu
+      - uses: actions/checkout@v4
+      - name: Host regression checks
+        working-directory: installer/bmws-menu
+        run: |
+          python3 test_dispatch.py -v
+          cc -std=c99 test_progress.c -o /tmp/bmws-progress
+          /tmp/bmws-progress
+          cc -std=c99 -Wall -Wextra -Werror test_progress_line.c -o /tmp/bmws-progress-line
+          /tmp/bmws-progress-line
+          cc -std=gnu99 -Wall -Wextra -Werror test_splash.c -o /tmp/bmws-test-splash
+          d=$(mktemp -d)
+          (cd "$d" && /tmp/bmws-test-splash && /tmp/bmws-test-splash show-fail && /tmp/bmws-test-splash update-fail)
+          rmdir "$d"
+          sh -n dispatch.sh
+          sh -n launch-preview.sh
+      - name: Build experimental QNX SH4 passive preview
+        run: python3 installer/bmws-menu/build_splash.py --out out/bmws-splash-candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BMWS-splash-EXPERIMENTAL-NOT-FOR-DEPLOYMENT
+          path: out/bmws-splash-candidate/
+          if-no-files-found: error
