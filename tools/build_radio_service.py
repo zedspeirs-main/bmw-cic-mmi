@@ -29,7 +29,7 @@ PROVIDER = [
       "cp_radio_ipc", "cp_projection_listener", "cp_byte_bridge", "cp_local_byte_io",
       "bt_pairing", "bt_pair_store")],
 ]
-PAIR = [*BASE, *HCI, *[RADIO / (n+".c") for n in ("cp_radio_pair_main", "bt_pairing",
+PAIR = [*BASE, *HCI, SRC / "bt/bt_l2cap.c", SRC / "bt/bt_sdp.c", *[RADIO / (n+".c") for n in ("cp_radio_pair_main", "bt_pairing",
                                                 "bt_pairing_worker", "bt_pair_store")]]
 SUPERVISOR = [ROOT / "supervisor/radio_supervisor.c"]
 CRYPTO = ("aes", "md", "sha1", "platform_util", "constant_time")

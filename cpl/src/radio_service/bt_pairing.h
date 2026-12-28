@@ -3,8 +3,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "bt/bt_hci_usb.h"
-/* Separate one-shot BR/EDR Numeric Comparison enrollment; never exposes
- * SDP/RFCOMM or starts an AP. State/command callback owned by one worker. */
+/* Separate one-shot BR/EDR Numeric Comparison enrollment. The worker
+ * serves public AA SDP during enrollment, but no RFCOMM projection/AP.
+ * State/command callback owned by one worker. */
 enum bt_pair_phase { BT_PAIR_IDLE, BT_PAIR_WAIT_PHONE, BT_PAIR_CONNECTING,
     BT_PAIR_NEGOTIATING, BT_PAIR_CONFIRM, BT_PAIR_AUTHORIZING, BT_PAIR_READY, BT_PAIR_FAILED };
 struct bt_pair_challenge { uint8_t peer[6]; uint32_t number; }; /* MSB first, six decimal digits */

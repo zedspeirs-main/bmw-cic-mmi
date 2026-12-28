@@ -55,7 +55,7 @@ static void policy(void)
     assert(!bt_pair_begin(&s,cmd,NULL,0xfffffff0u,1000));bt_pair_tick(&s,0xfffffff0u+1000u);
     assert(s.phase==BT_PAIR_FAILED);
 }
-struct fake {struct bt_hci_usb usb;uint8_t queue[32][257];unsigned sizes[32],r,w,approved;};
+struct fake {struct bt_hci_usb usb;uint8_t queue[32][257];unsigned sizes[32],r,w,approved,encrypted,acl_step,sdp_answer;};
 static void push(struct fake *f,unsigned ev,const uint8_t *p,unsigned n)
 {unsigned i=f->w++%32;f->queue[i][0]=(uint8_t)ev;f->queue[i][1]=(uint8_t)n;memcpy(f->queue[i]+2,p,n);f->sizes[i]=n+2;}
 static int send(struct bt_hci_usb *u,const uint8_t *p,size_t n)
@@ -80,8 +80,46 @@ static int send(struct bt_hci_usb *u,const uint8_t *p,size_t n)
 static int recv(struct bt_hci_usb *u,uint8_t *p,size_t cap,int ms)
 {
     struct fake *f=(void *)u;unsigned i;
-    (void)ms;if(f->r==f->w)return -1;
-    i=f->r++%32;assert(f->sizes[i]<=cap);memcpy(p,f->queue[i],f->sizes[i]);return (int)f->sizes[i];
+    (void)ms;if(f->r==f->w)return 0;
+    i=f->r++%32;assert(f->sizes[i]<=cap);memcpy(p,f->queue[i],f->sizes[i]);if(p[0]==8)f->encrypted=1;return (int)f->sizes[i];
+}
+/* Phone waits until encrypted, then opens SDP on the accepted ACL,
+ * asks for the AA service, and only disconnects after receiving the answer. */
+static int recv_acl(struct bt_hci_usb *u,uint8_t *p,size_t cap,int ms)
+{
+    struct fake *f=(void*)u;(void)ms;
+    static const uint8_t open[]={8,0,1,0,2,10,4,0,1,0,0x41,0};
+    static const uint8_t conf_req[]={8,0,1,0,4,11,4,0,0x40,0,0,0};
+    static const uint8_t conf_rsp[]={10,0,1,0,5,1,6,0,0x40,0,0,0,0,0};
+    static const uint8_t search[]={27,0,0x40,0,2,0,1,0,22,0x35,17,0x1c,
+       0x4d,0xe1,0x7a,0x00,0x52,0xcb,0x11,0xe6,0xbd,0xf4,0x08,0x00,0x20,0x0c,0x9a,0x66,
+       0,1,0};
+    const uint8_t *d;size_t n;unsigned step;
+    if(!f->encrypted)return 0;
+    step=f->acl_step++;
+    switch(step){
+       case 0:case 1:d=open;n=sizeof(open);break;
+       case 2:d=conf_req;n=sizeof(conf_req);break;
+       case 3:d=conf_rsp;n=sizeof(conf_rsp);break;
+       case 4: /* First fragment of SDP request */
+          d=search;n=13;break;
+       case 5:d=search+13;n=sizeof(search)-13;break;
+       default:return -1;
+    }
+    assert(cap>=n+4);
+    p[0]=step==0?0x22:0x21;p[1]=step==5?0x10:0x20;
+    p[2]=(uint8_t)n;p[3]=0;memcpy(p+4,d,n);return (int)n+4;
+}
+static int send_acl(struct bt_hci_usb *u,const uint8_t *p,size_t n)
+{
+    struct fake *f=(void*)u;
+    assert(n>=8&&(p[0]==0x21)&&(p[1]==0x20));
+    if(p[6]==0x41&&p[7]==0&&p[8]==3){
+        uint8_t dis[]={0,0x21,0,0x13};
+        assert(n>=18&&p[9]==0&&p[10]==1&&p[13]==0&&p[14]==1);
+        f->sdp_answer++;push(f,5,dis,sizeof(dis));
+    }
+    return 0;
 }
 int bt_rtl_usb_load_dir(struct bt_hci_usb *u,const char *dir){(void)u;(void)dir;return 0;}
 static int decide(void *u,const struct bt_pair_challenge *c)
@@ -90,8 +128,8 @@ static int cancel(void *u){(void)u;return 0;}
 int main(void)
 {
     struct fake f;struct bt_pair_bond b;uint8_t peer[6];char temp[]="/tmp/cic-pair-XXXXXX",path[128];struct stat st;
-    policy();memset(&f,0,sizeof(f));f.usb.send_cmd=send;f.usb.recv_evt=recv;
-    assert(!bt_pair_run(&f.usb,"CIC",NULL,30000,decide,cancel,&f,&b)&&b.type==8);
+    policy();memset(&f,0,sizeof(f));f.usb.send_cmd=send;f.usb.recv_evt=recv;f.usb.recv_acl=recv_acl;f.usb.send_acl=send_acl;
+    assert(!bt_pair_run(&f.usb,"CIC",NULL,30000,decide,cancel,&f,&b)&&b.type==8&&f.sdp_answer==1);
     assert(mkdtemp(temp));assert(!bt_pair_store_new(temp,&b));
     snprintf(path,sizeof(path),"%s/bt_bonds.txt",temp);
     assert(!stat(path,&st)&&(st.st_mode&0777)==0600);
