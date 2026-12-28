@@ -49,6 +49,8 @@ static const AapText kAapTexts[] = {
  {{"Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Törlés megerősítése"}},
  {{"Back", "Back", "Back", "Back", "Back", "Back", "Back", "Vissza"}},
  {{"Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Ismeretlen telefon"}},
+ {{"Phone list waiting", "Phone list waiting", "Phone list waiting", "Phone list waiting", "Phone list waiting", "Phone list waiting", "Phone list waiting", "Telefonlista betöltésre vár"}},
+ {{"Phone list read only", "Phone list read only", "Phone list read only", "Phone list read only", "Phone list read only", "Phone list read only", "Phone list read only", "Kapcsolat folyamatban"}},
  {{"No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "Nincs mentett telefon"}},
  {{"Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Először válaszd le"}},
  {{"Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Telefonkezelő nem elérhető"}},

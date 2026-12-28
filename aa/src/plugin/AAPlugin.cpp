@@ -1896,12 +1896,16 @@ static int pair_resources_busy() {
 static unsigned char g_phone_data[AA_PHONE_SIZE];
 static int g_phone_index=-1;
 static int g_phone_confirm=0;
-static void phone_disarm(){g_phone_confirm=0;g_phone_data[0]=0;g_phone_index=-1;}
+static int g_phone_known=0,g_phone_stale=0;
+static char g_phone_names[AA_PHONE_MAX][AA_PHONE_NAME_SIZE];
+static void phone_disarm(){g_phone_confirm=0;}
 static unsigned long g_phone_confirm_ms;
 static unsigned char g_phone_confirm_peer[6];
 static int (*g_phone_snapshot)(unsigned char*,unsigned);
 static int (*g_phone_change)(int,const unsigned char*,unsigned);
 static int (*g_phone_name)(const unsigned char*,unsigned,char*,unsigned);
+static int (*g_phone_display)(unsigned char*,unsigned);
+static int (*g_phone_display_name)(const unsigned char*,unsigned,char*,unsigned);
 static int phone_same(const unsigned char* a,const unsigned char* b){
     for(int i=0;i<6;i++)if(a[i]!=b[i])return 0;
     return 1;
@@ -1922,23 +1926,23 @@ static int phone_api(){
     g_phone_snapshot=(int(*)(unsigned char*,unsigned))dlsym(h,"cicaa_phone_snapshot_v1");
     g_phone_change=(int(*)(int,const unsigned char*,unsigned))dlsym(h,"cicaa_phone_change_v1");
     g_phone_name=(int(*)(const unsigned char*,unsigned,char*,unsigned))dlsym(h,"cicaa_phone_name_v1");
+    g_phone_display=(int(*)(unsigned char*,unsigned))dlsym(h,"cicaa_phone_display_v1");
+    g_phone_display_name=(int(*)(const unsigned char*,unsigned,char*,unsigned))dlsym(h,"cicaa_phone_display_name_v1");
     return g_phone_snapshot&&g_phone_change;
 }
 static void phone_render(bmw::PluginApp* app){
-    char label[80],mac[18],name[AA_PHONE_NAME_SIZE];
+    char label[80],mac[18];
     const unsigned char* p=phone_current();
     ui(app,MODEL_PHONE_SELECT,"Use this phone");
     ui(app,MODEL_PHONE_AUTO,"Automatic phone selection");
     ui(app,MODEL_PHONE_FORGET,g_phone_confirm?"Press again to forget":"Forget this phone");
     ui(app,MODEL_PHONE_BACK,"Back");
-    if(!p){ui(app,MODEL_PHONE_NEXT,"No saved phone");return;}
+    if(!p){ui(app,MODEL_PHONE_NEXT,g_phone_known&&!g_phone_stale?"No saved phone":"Phone list waiting");return;}
     phone_mac(mac,p);
     unsigned n=put_int(label,0,g_phone_index+1);label[n++]='/';
     n=put_int(label,n,g_phone_data[0]);label[n++]=' ';
-    name[0]=0;
-    if(g_phone_name&&g_phone_name(p,6,name,sizeof name)==0&&name[0]){
-        name[sizeof name-1]=0;
-        n=put_str(label,n,name);
+    if(g_phone_names[g_phone_index][0]){
+        n=put_str(label,n,g_phone_names[g_phone_index]);
     }else{
         n=put_str(label,n,tr("Unknown phone"));
     }
@@ -1948,25 +1952,38 @@ static void phone_render(bmw::PluginApp* app){
     label[n]=0;ui(app,MODEL_PHONE_NEXT,label);
 }
 static int phone_refresh(bmw::PluginApp* app){
-    unsigned char old[6];const unsigned char* p=phone_current();int had=p!=0;
+    unsigned char fresh[AA_PHONE_SIZE],old[6];const unsigned char* p=phone_current();
+    int had=p!=0,busy=pair_resources_busy()||g_pair_active||g_pair_request.waiting;
     if(p)phone_copy(old,p);
-    g_phone_index=-1;g_phone_data[0]=0;g_phone_confirm=0;
-    if(g_pair_active||g_pair_request.waiting){phone_render(app);return 0;}
-    if(pair_resources_busy()){phone_render(app);ui(app,MODEL_PAIR_STATUS,"Disconnect first");return 0;}
-    if(!phone_api()){phone_render(app);ui(app,MODEL_PAIR_STATUS,"Phone manager unavailable");return 0;}
-    int rc=g_phone_snapshot(g_phone_data,sizeof g_phone_data);
-    if(rc||g_phone_data[0]>AA_PHONE_MAX||g_phone_data[1]>1){
-        g_phone_data[0]=0;phone_render(app);
-        ui(app,MODEL_PAIR_STATUS,rc==AA_PHONE_BUSY?"Disconnect first":"Phone manager unavailable");return 0;
+    g_phone_confirm=0;
+    if(!phone_api()){
+        g_phone_stale=1;phone_render(app);ui(app,MODEL_PAIR_STATUS,"Phone manager unavailable");return 0;
     }
+    /* Reading display metadata is not a connection or mutation. Retain the
+     * last verified list if a read is temporarily unavailable. */
+    int rc=busy?(g_phone_display?g_phone_display(fresh,sizeof fresh):AA_PHONE_BUSY):g_phone_snapshot(fresh,sizeof fresh);
+    if(rc||fresh[0]>AA_PHONE_MAX||fresh[1]>1||
+       (busy&&g_phone_known&&g_phone_data[0]&&!fresh[0])){
+        g_phone_stale=1;phone_render(app);
+        ui(app,MODEL_PAIR_STATUS,busy||rc==AA_PHONE_BUSY?"Phone list waiting":"Phone manager unavailable");return 0;
+    }
+    for(int i=0;i<AA_PHONE_SIZE;i++)g_phone_data[i]=fresh[i];
+    g_phone_known=1;g_phone_stale=0;g_phone_index=-1;
+    for(int i=0;i<AA_PHONE_MAX;i++)g_phone_names[i][0]=0;
     if(g_phone_data[0]){
         g_phone_index=0;
-        for(int i=0;i<g_phone_data[0];i++)
-            if((had&&phone_same(old,g_phone_data+8+6*i))||
-               (!had&&g_phone_data[1]&&phone_same(g_phone_data+2,g_phone_data+8+6*i)))g_phone_index=i;
+        for(int i=0;i<g_phone_data[0];i++){
+            const unsigned char* peer=g_phone_data+8+6*i;
+            if((had&&phone_same(old,peer))||(!had&&g_phone_data[1]&&phone_same(g_phone_data+2,peer)))g_phone_index=i;
+            char* name=g_phone_names[i];
+            int named=busy?(g_phone_display_name?g_phone_display_name(peer,6,name,AA_PHONE_NAME_SIZE):-1):
+                (g_phone_name?g_phone_name(peer,6,name,AA_PHONE_NAME_SIZE):-1);
+            if(named)name[0]=0;
+            name[AA_PHONE_NAME_SIZE-1]=0;
+        }
     }
     phone_render(app);
-    ui(app,MODEL_PAIR_STATUS,g_phone_data[1]?"Selected phone":"Automatic phone selection");
+    ui(app,MODEL_PAIR_STATUS,busy?"Phone list read only":g_phone_data[1]?"Selected phone":"Automatic phone selection");
     return 1;
 }
 static bool onPhoneFocus(void* obj,const KeyMap&){
@@ -1974,7 +1991,8 @@ static bool onPhoneFocus(void* obj,const KeyMap&){
 }
 static bool onPhoneNext(void* obj,const bmw::Parcel&){
     bmw::PluginApp* app=static_cast<bmw::PluginApp*>(obj);
-    if(phone_refresh(app)&&g_phone_data[0]){
+    phone_refresh(app);
+    if(g_phone_data[0]){
         /* Bounded 0..7 cursor: avoid an SH4 signed-division libgcc import. */
         if(++g_phone_index>=g_phone_data[0])g_phone_index=0;
         phone_render(app);
@@ -1986,6 +2004,7 @@ static bool phone_apply(void* obj,int op){
         g_phone_confirm=0;phone_render(app);ui(app,MODEL_PAIR_STATUS,"Disconnect first");return true;
     }
     const unsigned char* p=phone_current();
+    if(g_phone_stale){phone_refresh(app);return true;}
     if(op!=AA_PHONE_AUTO&&!p){phone_refresh(app);return true;}
     if(op==AA_PHONE_FORGET){
         unsigned long now=(unsigned long)mono_ms();

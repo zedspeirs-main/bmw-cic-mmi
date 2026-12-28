@@ -13,9 +13,9 @@
 #define AA_PHONE_SELECTED -3
 #define AA_PHONE_BONDS AAP_DIR "/radio/bonds211"
 #define AA_PHONE_LOCK AAP_DIR "/radio/owner.lock"
-#define AA_PHONE_LAUNCH AAP_DIR "/radio/libcicaa.launch31.so"
-#define AA_PHONE_HELPER AAP_DIR "/radio/cic_radio_pair_ui31"
-#define AA_PHONE_PROVIDER AAP_DIR "/radio/cic_radio_provider31"
-#define AA_PHONE_SUPERVISOR AAP_DIR "/radio/cic_radio_supervisor31"
+#define AA_PHONE_LAUNCH AAP_DIR "/radio/libcicaa.launch32.so"
+#define AA_PHONE_HELPER AAP_DIR "/radio/cic_radio_pair_ui32"
+#define AA_PHONE_PROVIDER AAP_DIR "/radio/cic_radio_provider32"
+#define AA_PHONE_SUPERVISOR AAP_DIR "/radio/cic_radio_supervisor32"
 #endif
 

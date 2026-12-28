@@ -10,6 +10,8 @@
 int cicaa_phone_snapshot_v1(unsigned char*,unsigned);
 int cicaa_phone_change_v1(int,const unsigned char*,unsigned);
 int cicaa_phone_name_v1(const unsigned char*,unsigned,char*,unsigned);
+int cicaa_phone_display_v1(unsigned char*,unsigned);
+int cicaa_phone_display_name_v1(const unsigned char*,unsigned,char*,unsigned);
 int main(void)
 {
     struct bt_pair_bond a={{1,2,3,4,5,6},{42},8},b={{2,2,3,4,5,6},{99},8};
@@ -32,7 +34,9 @@ int main(void)
     fd=radio_lock_open_range(AA_PHONE_LOCK,0,2);assert(fd>=0);
     pid=fork();assert(pid>=0);
     if(!pid)_exit(cicaa_phone_snapshot_v1(data,sizeof data)==AA_PHONE_BUSY&&
-                  cicaa_phone_change_v1(AA_PHONE_AUTO,0,0)==AA_PHONE_BUSY?0:1);
+                  cicaa_phone_change_v1(AA_PHONE_AUTO,0,0)==AA_PHONE_BUSY&&
+                  !cicaa_phone_display_v1(data,sizeof data)&&data[0]==2&&data[1]==1&&
+                  !cicaa_phone_display_name_v1(a.peer,6,name,sizeof name)&&!strcmp(name,"HONOR Magic6 Pro")?0:1);
     assert(waitpid(pid,&status,0)==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==0);
     close(fd);
     assert(!cicaa_phone_change_v1(AA_PHONE_FORGET,a.peer,6));
@@ -43,3 +47,4 @@ int main(void)
     puts("Phone HMI ABI: empty, multiple, select, busy lock, forget, last phone PASS");
     return 0;
 }
+
