@@ -39,7 +39,7 @@ def build(a):
         flags+=["-DCICAA_PHONE_MANAGER","-I"+str(ROOT/"cpl/src"),"-I"+str(ROOT/"cpl/src/radio_service")]
         names+=["aa_phone_manage"]
         store_sources=[ROOT/"cpl/src/radio_service/bt_pair_store.c"]
-        exports|={"cicaa_phone_snapshot_v1","cicaa_phone_change_v1"}
+        exports|={"cicaa_phone_snapshot_v1","cicaa_phone_change_v1","cicaa_phone_name_v1","cicaa_phone_display_v1","cicaa_phone_display_name_v1"}
     with tempfile.TemporaryDirectory() as td:
         t=Path(td)
         spec=importlib.util.spec_from_file_location("aa_sdk_build",AA/"tools/build.py")
