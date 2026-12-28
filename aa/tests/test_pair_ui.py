@@ -6,11 +6,11 @@ matched=os.environ.get("CICAA_PHONE_MANAGER_TEST")=="1"
 with tempfile.TemporaryDirectory() as td:
     r=pathlib.Path(td); radio=r/"radio";radio.mkdir()
     (radio/"backend21.on").touch()
-    child=radio/("cic_radio_pair_ui31" if matched else "cic_radio_pair_ui")
+    child=radio/("cic_radio_pair_ui32" if matched else "cic_radio_pair_ui")
     child.write_text("""#!/usr/bin/env python3
 import os, socket, time, sys
 assert sys.argv[1]=='--hmi'
-assert sys.argv[4].endswith('/bonds211' if sys.argv[0].endswith('31') else '/bonds')
+assert sys.argv[4].endswith('/bonds211' if sys.argv[0].endswith('32') else '/bonds')
 s=socket.socket(fileno=3)
 mode=open(os.path.join(os.path.dirname(sys.argv[0]),'mode')).read()
 if mode=='early':sys.exit(0)
