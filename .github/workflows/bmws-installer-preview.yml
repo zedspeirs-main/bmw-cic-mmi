@@ -48,3 +48,10 @@ jobs:
           name: BMWS-splash-EXPERIMENTAL-NOT-FOR-DEPLOYMENT
           path: out/bmws-splash-candidate/
           if-no-files-found: error
+      - name: Build experimental QNX SH4 full-menu link candidate
+        run: python3 installer/bmws-menu/build_splash.py --menu --out out/bmws-menu-candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BMWS-menu-ABI-PROBE-NOT-FOR-DEPLOYMENT
+          path: out/bmws-menu-candidate/
+          if-no-files-found: error

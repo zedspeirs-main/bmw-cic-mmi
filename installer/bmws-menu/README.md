@@ -210,3 +210,24 @@ cc -std=gnu99 -fsyntax-only -Werror=implicit-function-declaration \
 
 The native iDrive executable still requires the QNX SDK build and target
 ownership/graphics validation before exposing write actions on a vehicle.
+
+### SDK-free full-menu link candidate (read-only probe)
+
+`python3 installer/bmws-menu/build_splash.py --menu --out out/bmws-menu-candidate`
+builds the full native menu and a separate, deliberately restricted entry point.
+The output is **not a USB installer**. The only reachable command is
+`abi-probe`, which reads its own /proc address space and enumerates /proc
+directory entries; it never opens HmiMain, modifies CIC files, shows graphics
+or hands off a selection. All other commands return 2. A successful probe is
+not permission to enable the interactive entry point.
+
+The minimal ABI description is independently expressed from the public OpenQNX
+layout and command encoding: [procfs](https://github.com/vocho/openqnx/blob/master/trunk/services/system/public/sys/procfs.h)
+, [devctl](https://github.com/vocho/openqnx/blob/master/trunk/lib/c/public/devctl.h),
+[dirent](https://github.com/vocho/openqnx/blob/master/trunk/lib/c/public/dirent.h),
+[mman](https://github.com/vocho/openqnx/blob/master/trunk/lib/c/public/sys/mman.h).
+The 48-byte map record, 16-byte debug command and 20-byte directory name offset
+are candidate values, not verified SH7785 runtime facts.
+The SDK-free variant also omits priority escalation until its ABI is verified.
+No SDK headers or target libraries are distributed. The ELF import audit
+only validates names; it does not demonstrate that the target exports them.

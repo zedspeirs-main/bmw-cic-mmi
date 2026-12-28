@@ -4,21 +4,35 @@
  * progress after HmiMain's controller and display have been restored.
  * No flash operation or restart is executed by this executable.
  */
+#ifdef BMWS_SDK_FREE
+#include "menu_abi_candidate.h"
+#endif
 #include "instmenu_core.h"
 #include "instmenu_build.h"
 #include "instmenu_cic.h"
 #include "instmenu_text.h"
 #include "menu_selection.h"
+#ifndef BMWS_SDK_FREE
 #include <devctl.h>
+#endif
+#ifndef BMWS_SDK_FREE
 #include <dirent.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#ifndef BMWS_SDK_FREE
 #include <sched.h>
+#endif
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
+#ifndef BMWS_SDK_FREE
 #include <sys/mman.h>
+#endif
+#ifndef BMWS_SDK_FREE
 #include <sys/procfs.h>
+#endif
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -232,9 +246,9 @@ static int hmi_pid(im_u32 *base) {
         memset(&u, 0, sizeof u);
         if (devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &u, sizeof u, 0) == EOK) {
             const char *s;
-            u.room[sizeof u - 1] = 0;
-            s = strrchr(u.i.path, '/');
-            if (!strcmp(s ? s + 1 : u.i.path, "HmiMain")) {
+            u.room[sizeof u.room - 1] = 0;
+            s = strrchr(u.room + offsetof(procfs_debuginfo, path), '/');
+            if (!strcmp(s ? s + 1 : u.room + offsetof(procfs_debuginfo, path), "HmiMain")) {
                 ++seen;
                 pid = p;
                 *base = (im_u32)u.i.vaddr;
@@ -683,11 +697,14 @@ typedef struct {
 
 static void *sampler_main(void *arg) {
     sampler *s = (sampler *)arg;
+    int i;
+#ifndef BMWS_SDK_FREE
     struct sched_param sp;
-    int i, rc;
+    int rc;
     memset(&sp, 0, sizeof sp);
     sp.sched_priority = KNOB_PRIO;
     if ((rc = pthread_setschedparam(pthread_self(), SCHED_RR, &sp)) != 0) say("knob thread: priority %d: error %d (left as it was)", KNOB_PRIO, rc);
+#endif
     while (!flag_get(&s->mx, &s->stop)) {
         for (i = 0; i < s->n; i++) {
             if (im_read_knob(&s->io, &s->l, &s->c[i]) != IM_OK) {
@@ -1221,10 +1238,17 @@ static int run(int allow_write, const char **selected) {
     return 0;
 }
 
+#ifdef BMWS_SDK_FREE
+int bmws_unverified_menu(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
-    int allow_write=0,rc,prc;
+#endif
+    int allow_write=0,rc;
     const char *selected="cancel";
+#ifndef BMWS_SDK_FREE
+    int prc;
     struct sched_param sp;
+#endif
     g_log=fopen(LOGF,"a");
     if(argc==2 && !strcmp(argv[1],"restore")) {
         rc=restore();
@@ -1242,10 +1266,12 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     signal(SIGHUP, on_signal);
+#ifndef BMWS_SDK_FREE
     memset(&sp, 0, sizeof sp);
     sp.sched_priority = PRIO;
     prc = pthread_setschedparam(pthread_self(), SCHED_RR, &sp);
     if (prc) say("priority %d round robin: error %d (left as it was)", PRIO, prc);
+#endif
     stick_start();
     if (screen_open() != 0) {
         say("ERROR instmenu.screen.failed");

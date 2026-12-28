@@ -24,6 +24,7 @@ GROUPS={
     "libgf.so.1":set("gf_dev_attach gf_display_attach gf_surface_attach_by_sid gf_surface_free gf_surface_get_info gf_context_create gf_context_set_surface gf_context_set_fgcolor gf_draw_begin gf_draw_end gf_draw_rect gf_draw_flush".split()),
     "libproject_qnxapp_collect_srvlayermanager_client.so":set("lmgrComponentConnect lmgrComponentDisconnect lmgrRegisterDisplayable lmgrUnregisterDisplayable lmgrGetVfb lmgrUpdateVfb lmgrShowDisplayables".split()),
 }
+MENU_LIBC=set("devctl opendir readdir closedir __get_errno_ptr open close read write lseek getpid printf puts sprintf sscanf vsnprintf atoi strrchr strcspn fflush fscanf fwrite popen pclose pthread_create pthread_join pthread_mutex_init pthread_mutex_destroy pthread_mutex_lock pthread_mutex_unlock usleep sleep sync rename mkdir stat64 strncpy strnlen strstr memmove".split())
 def run(*args):
     return subprocess.check_output([str(x) for x in args],text=True)
 
@@ -33,16 +34,22 @@ def imports(prefix,obj,dynamic=False):
 def build(a):
     if a.out.exists(): raise ValueError("use a new output directory")
     from check_cic_imports import info,audit
+    menu=getattr(a,"menu",False)
+    groups={k:v.copy() for k,v in GROUPS.items()}
+    if menu: groups["libc.so.2"].update(MENU_LIBC)
     inc=run(a.cc,"-print-file-name=include").strip()
     with tempfile.TemporaryDirectory() as td:
         w=Path(td)
-        obj=w/"splash.o"
-        run(a.cc,"-m4","-ml","-Wa,--isa=sh4","-std=c99","-Os","-mdiv=call-div1",
+        objs=[]
+        for source in (["instmenu.c","menu_abi_probe.c"] if menu else ["splash.c"]):
+            obj=w/(source+".o")
+            run(a.cc,"-m4","-ml","-Wa,--isa=sh4","-std=c99","-Os","-mdiv=call-div1",
             "-ffreestanding","-fno-builtin","-fno-stack-protector","-fno-pic","-fno-pie",
             "-fno-unwind-tables","-fno-asynchronous-unwind-tables","-nostdinc",
             "-isystem",inc,"-I"+str(ABI),"-Wall","-Wextra","-Werror",
-            "-c",HERE/"splash.c","-o",obj)
-        objs=[obj]
+            *(["-DBMWS_SDK_FREE",'-DIM_VERSION="0.1-preview"',"-isystem",str(ROOT/"cpl/src/plugin"),"-Wno-unused-function"] if menu else []),
+            "-c",HERE/source,"-o",obj)
+            objs.append(obj)
         # Reuse the already audited SH4 helpers rather than importing a
         # Linux GCC runtime symbol into the QNX executable.
         for name in ("start.S","div32.S","aa_helpers.S"):
@@ -52,11 +59,11 @@ def build(a):
         combined=w/"combined.o"
         run(a.prefix+"ld","-EL","-r","-o",combined,*objs)
         wanted=imports(a.prefix,combined)-{"_GLOBAL_OFFSET_TABLE_"}
-        if wanted-set.union(*GROUPS.values()):
-            raise ValueError("unknown imports: "+str(sorted(wanted-set.union(*GROUPS.values()))))
-        needed={name:syms&wanted for name,syms in GROUPS.items()}
+        if wanted-set.union(*groups.values()):
+            raise ValueError("unknown imports: "+str(sorted(wanted-set.union(*groups.values()))))
+        needed={name:syms&wanted for name,syms in groups.items()}
         needed={name:syms for name,syms in needed.items() if syms}
-        if set(needed)!=set(GROUPS):
+        if set(needed)!=set(groups):
             raise ValueError("missing required provider")
         stubs=[]
         for name,syms in needed.items():
@@ -65,7 +72,7 @@ def build(a):
             run(a.prefix+"as","-little","--isa=sh4","-o",o,src)
             run(a.prefix+"ld","-EL","-shared","--hash-style=sysv","-soname",name,"-o",so,o)
             stubs.append(so)
-        exe=w/"bmws-splash.experimental"
+        exe=w/("bmws-instmenu.experimental" if menu else "bmws-splash.experimental")
         run(a.prefix+"ld","-EL","--hash-style=sysv","-z","norelro","-z","nocombreloc",
             "-z","max-page-size=4096","-z","common-page-size=4096","-z","defs",
             "--dynamic-linker=/usr/lib/ldqnx.so.2","-Ttext-segment=0x08040000",
@@ -96,6 +103,7 @@ def build(a):
                 raise ValueError("target provider lacks symbols: "+name)
         target_audit=audit(exe,a.provider) if a.provider else None
         report={"status":"EXPERIMENTAL_NOT_FOR_DEPLOYMENT","target_runtime_verified":False,
+                "mode":"PROCFS_SELF_PROBE_ONLY" if menu else "PASSIVE_SPLASH",
                 "sha256":hashlib.sha256(raw).hexdigest(),"size":len(raw),
                 "imports":{k:sorted(v) for k,v in needed.items()},
                 "relocations":sorted(relocs),"target_provider_audit":target_audit}
@@ -109,5 +117,6 @@ if __name__=="__main__":
     p.add_argument("--cc",default="sh4-linux-gnu-gcc")
     p.add_argument("--prefix",default="sh4-linux-gnu-")
     p.add_argument("--provider",action="append",default=[],type=Path)
+    p.add_argument("--menu",action="store_true",help="link full menu; only the read-only self-probe is reachable")
     p.add_argument("--out",required=True,type=Path)
     build(p.parse_args())
