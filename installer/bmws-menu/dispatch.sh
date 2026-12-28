@@ -12,11 +12,42 @@ phase="$usb/BMWSSTAGE.TXT"
 emit() { printf '%s\n' "$*" > "$progress"; }
 fail() { emit "ERR $1"; printf 'UI_RESULT=FAIL:%s\n' "$1" >> "$log"; exit 1; }
 marker() { grep -x "$1" "$phase" >/dev/null 2>&1; }
+# Observe the stage log, never the installer process itself. The foreground
+# invocation retains the real exit status (no shell pipeline/pipefail needed).
+observe_install() {
+    last=50
+    while :; do
+        next=50
+        marker 'BACKUP=PASS' && next=65
+        marker 'FLASH_READONLY=PASS' && next=88
+        if [ "$next" -gt "$last" ]; then
+            case "$next" in
+                65) emit '65 Biztonsagi mentes elkeszult' ;;
+                88) emit '88 Flash visszazarva' ;;
+            esac
+            last=$next
+        fi
+        sleep 1
+    done
+}
 stage() {
+    : > "$phase" || return 1
+    watcher=
+    if [ "$1" = INSTALL ]; then
+        observe_install &
+        watcher=$!
+    fi
     "$shell" "$payload" "$1" "$usb" > "$phase" 2>&1
     result=$?
+    if [ -n "$watcher" ]; then
+        kill "$watcher" 2>/dev/null
+        wait "$watcher" 2>/dev/null
+    fi
     cat "$phase" >> "$log" || return 1
-    [ "$result" = 0 ] && marker 'ALPHA_EXIT=0'
+    [ "$result" = 0 ] && marker 'ALPHA_EXIT=0' &&
+        ! grep '^ERROR=' "$phase" >/dev/null 2>&1 &&
+        ! marker 'FLASH_READONLY=FAIL' &&
+        ! marker 'EMERGENCY_ROLLBACK=FAIL'
 }
 case "$action" in
     cancel) exit 0 ;;

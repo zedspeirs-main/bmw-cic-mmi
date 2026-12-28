@@ -55,3 +55,51 @@ warning/PDC display priority on a stationary test unit. Then validate exact
 RC1 payload identity, stream its real stage markers, and coordinate a single
 reboot only after successful installation, read-only flash and normal HMI
 restoration. Do not deploy the preview as a boot wrapper.
+
+## Passive graphic preview and SDK-free candidate build
+
+`splash.c` is adapted from the repository's existing AA progress renderer.
+It has no procfs or iDrive writes. Unlike the interactive renderer it only
+shows a stage, numeric percentage, error state and attribution. It refuses
+partial/malformed progress records, verifies the layer-manager draw/show
+result before publishing `DISPLAY_READY=YES`, handles SIGTERM/SIGINT and
+returns to the HMI after a terminal state or timeout. This is still a full
+screen layer: stationary hardware validation is required for OEM-warning
+priority and restoration.
+
+The dispatcher now observes the actual `BACKUP=PASS` and
+`FLASH_READONLY=PASS` markers during the foreground installer invocation.
+It does not manufacture intermediate success or mask the child's exit code.
+A contradictory error marker results in failure, even with a zero exit status.
+
+Additional host checks:
+```sh
+cc -std=c99 -Wall -Wextra -Werror test_progress_line.c -o /tmp/bmws-progress-line
+/tmp/bmws-progress-line
+cc -std=gnu99 -Wall -Wextra -Werror test_splash.c -o /tmp/bmws-test-splash
+testdir=$(mktemp -d)
+(cd "$testdir" && /tmp/bmws-test-splash && /tmp/bmws-test-splash show-fail && /tmp/bmws-test-splash update-fail)
+rmdir "$testdir"
+```
+The display test uses simulated libgf/layer-manager functions and clock;
+it checks successful restoration and two display failure paths, not real graphics.
+
+On a host with GNU SH4 cross GCC/binutils (as used in the existing CIC
+SDK-free core), the passive preview candidate is built with:
+```sh
+python3 build_splash.py --out /tmp/bmws-splash-candidate
+```
+The builder links temporary trap stubs, checks the QNX interpreter, ELF
+format, imports, relocations and loader metadata, and outputs only the
+experimental executable plus report. Run again with explicit copies of the
+actual target libraries supplied via repeatable `--provider PATH` to audit
+exports/dependencies. A link-only success is not a target ABI or runtime pass.
+Never deploy the trap libraries (they are not included in the output).
+
+The full menu still needs the SDK procfs/devctl headers. The existing project
+QNX toolchain wrapper can now build that separately:
+```sh
+python3 build_interactive_qnx.py --out /tmp/bmws-menu-candidate
+```
+Neither build path generates an installation stick. No automatic reboot or
+flash writes are enabled in the developer preview.
