@@ -1,0 +1,88 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+HERE=Path(__file__).resolve().parent
+
+class PassiveLauncherTests(unittest.TestCase):
+    def run_case(self, mode, check_result="pass", stale=False):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            usb=root/"usb"
+            tmp=root/"tmp"
+            pay=usb/"BMWSMENU"
+            pay.mkdir(parents=True)
+            tmp.mkdir()
+            # Fake target renderer: only records whether the terminal state was observed.
+            # The real script exercises the real process/receipt/lock handoff.
+            renderer=pay/"bmws-splash.experimental"
+            renderer.write_text("""#!/bin/sh
+if [ "$TEST_MODE" = 'early-exit' ]; then exit 3; fi
+if [ "$TEST_MODE" = 'no-ready' ]; then
+    trap 'printf "%s\\n" DISPLAY_RESTORED=YES DISPLAY_TERMINAL=INCOMPLETE > "$TEST_TMP/bmws_splash_receipt"; exit 1' TERM
+    while :; do sleep 0.1; done
+fi
+printf '%s\\n' DISPLAY_READY=YES > "$TEST_TMP/bmws_splash_ready"
+while :; do
+    read -r line < "$TEST_TMP/bmws_inst_progress"
+    case "$line" in
+      '100 '*) terminal=SUCCESS; break;;
+      'ERR '*) terminal=ERROR; break;;
+    esac
+    sleep 0.05
+done
+rm -f "$TEST_TMP/bmws_splash_ready"
+if [ "$TEST_MODE" = 'restore-fail' ]; then exit 1; fi
+if [ "$TEST_MODE" = 'wrong-terminal' ]; then terminal=INCOMPLETE; fi
+printf '%s\\n' DISPLAY_RESTORED=YES "DISPLAY_TERMINAL=$terminal" > "$TEST_TMP/bmws_splash_receipt"
+exit 0
+""")
+            (pay/"dispatch.sh").write_bytes((HERE/"dispatch.sh").read_bytes())
+            pkg=usb/"CICMMI216"
+            pkg.mkdir()
+            (pkg/"alpha.sh").write_text("""#!/bin/sh
+printf '%s\\n' "$1" >> "$2/calls"
+[ "$1" = CHECK ] || exit 99
+if [ "$TEST_CHECK" = pass ]; then printf '%s\\n' PREFLIGHT=PASS ALPHA_EXIT=0; exit 0; fi
+printf '%s\\n' ERROR=CHECK ALPHA_EXIT=1; exit 1
+""")
+            if stale:(tmp/"bmws_splash.lock").write_text("previous")
+            p=subprocess.run(["sh",str(HERE/"launch-passive.sh"),str(usb),str(tmp),"sh"],
+                             env=dict(os.environ,TEST_TMP=str(tmp),TEST_MODE=mode,TEST_CHECK=check_result),
+                             capture_output=True,text=True,timeout=30)
+            log=(usb/"BMWSUI.TXT").read_text() if (usb/"BMWSUI.TXT").exists() else ""
+            calls=(usb/"calls").read_text().splitlines() if (usb/"calls").exists() else []
+            files=sorted(f.name for f in tmp.iterdir())
+            return p.returncode,log,calls,files
+
+    def test_check_pass_and_restoration(self):
+        rc,log,calls,files=self.run_case("success")
+        self.assertEqual((rc,calls,files),(0,["CHECK"],[]),log)
+        self.assertIn("PREVIEW_RESULT=PASS",log)
+        self.assertIn("DISPLAY_CLEANUP_CONFIRMED=1",log)
+    def test_check_failure_visible(self):
+        rc,log,calls,files=self.run_case("success","fail")
+        self.assertEqual((rc,calls,files),(1,["CHECK"],[]),log)
+        self.assertIn("ERROR_DISPLAYED=YES",log)
+        self.assertNotIn("PREVIEW_RESULT=PASS",log)
+    def test_early_renderer_exit_no_dispatch(self):
+        rc,log,calls,files=self.run_case("early-exit")
+        self.assertEqual((rc,calls),(1,[]),log)
+        self.assertIn("SESSION_GUARD_RETAINED=YES",log)
+        self.assertIn("bmws_splash.lock",files)
+    def test_restore_failure_preserves_guard(self):
+        rc,log,calls,files=self.run_case("restore-fail")
+        self.assertEqual((rc,calls),(1,["CHECK"]),log)
+        self.assertIn("SESSION_GUARD_RETAINED=YES",log)
+        self.assertIn("bmws_splash.lock",files)
+    def test_wrong_terminal_fails(self):
+        rc,log,calls,files=self.run_case("wrong-terminal")
+        self.assertEqual((rc,calls,files),(1,["CHECK"],[]),log)
+        self.assertIn("ERROR=TERMINAL_NOT_CONFIRMED",log)
+    def test_stale_guard_not_replaced(self):
+        rc,log,calls,files=self.run_case("success",stale=True)
+        self.assertEqual((rc,calls,files),(2,[],["bmws_splash.lock"]),log)
+
+if __name__=="__main__":unittest.main()

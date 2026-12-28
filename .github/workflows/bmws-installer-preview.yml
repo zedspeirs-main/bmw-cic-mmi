@@ -23,16 +23,20 @@ jobs:
         working-directory: installer/bmws-menu
         run: |
           python3 test_dispatch.py -v
+          python3 test_launch_passive.py -v
+          python3 test_package_preview.py -v
           cc -std=c99 test_progress.c -o /tmp/bmws-progress
           /tmp/bmws-progress
           cc -std=c99 -Wall -Wextra -Werror test_progress_line.c -o /tmp/bmws-progress-line
           /tmp/bmws-progress-line
           cc -std=gnu99 -Wall -Wextra -Werror test_splash.c -o /tmp/bmws-test-splash
           d=$(mktemp -d)
-          (cd "$d" && /tmp/bmws-test-splash && /tmp/bmws-test-splash show-fail && /tmp/bmws-test-splash update-fail)
+          (cd "$d" && /tmp/bmws-test-splash && /tmp/bmws-test-splash show-fail && /tmp/bmws-test-splash update-fail && /tmp/bmws-test-splash draw-fail && /tmp/bmws-test-splash restore-fail)
           rmdir "$d"
           sh -n dispatch.sh
           sh -n launch-preview.sh
+          sh -n launch-passive.sh
+          sh -n preview-wrapper.sh
       - name: Build experimental QNX SH4 passive preview
         run: python3 installer/bmws-menu/build_splash.py --out out/bmws-splash-candidate
       - uses: actions/upload-artifact@v4

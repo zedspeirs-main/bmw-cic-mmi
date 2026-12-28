@@ -64,6 +64,9 @@ extern int lmgrShowDisplayables(int *cids, int n, int display);
 #ifndef READY
 #define READY "/tmp/bmws_splash_ready"
 #endif
+#ifndef RECEIPT
+#define RECEIPT "/tmp/bmws_splash_receipt"
+#endif
 #define HOLD_S 4
 #define MAX_S 240
 #define PERIOD_US 200000
@@ -122,10 +125,12 @@ static void collect(gf_dev_t dev, const int vfb[3], int w, int h, FILE *log) {
     }
 }
 
+static int draw_error;
+
 static void rect(int x, int y, int w, int h, gf_color_t c) {
     if (w <= 0 || h <= 0) return;
     gf_context_set_fgcolor(g_ctx, c);
-    gf_draw_rect(g_ctx, x, y, x + w - 1, y + h - 1);
+    if (gf_draw_rect(g_ctx, x, y, x + w - 1, y + h - 1)!=GF_ERR_OK) draw_error=1;
 }
 
 static int text_w(const char *s, int sc) { return (int)strlen(s) * 6 * sc - sc; }
@@ -140,7 +145,7 @@ static void text(int x, int y, const char *s, int sc, gf_color_t c) {
         for (int r = 0; r < 7; ++r)
             for (int col = 0; col < 5; ++col)
                 if (g[r] & (16 >> col))
-                    gf_draw_rect(g_ctx, x + col * sc, y + r * sc, x + col * sc + sc - 1, y + r * sc + sc - 1);
+                    if (gf_draw_rect(g_ctx, x + col * sc, y + r * sc, x + col * sc + sc - 1, y + r * sc + sc - 1)!=GF_ERR_OK) draw_error=1;
     }
 }
 
@@ -170,10 +175,11 @@ static int paint_all(int w, int h, int pct, int err, const char *msg) {
     for (int i = 0; i < g_n; i++) {
         g_ctx = g_cx[i];
         if (gf_draw_begin(g_ctx) != GF_ERR_OK) return 0;
+        draw_error=0;
         paint(w, h, pct, err, msg);
         int rc = gf_draw_flush(g_ctx);
         gf_draw_end(g_ctx);
-        if (rc != GF_ERR_OK) return 0;
+        if (rc != GF_ERR_OK || draw_error) return 0;
     }
     return g_n > 0;
 }
@@ -201,7 +207,7 @@ static int read_progress(struct bmws_progress *p) {
 int main(int argc, char **argv) {
     int cid = 300;
     (void)argv;
-    if (argc != 1 || access(READY,F_OK)==0) return 2;
+    if (argc != 1 || access(READY,F_OK)==0 || access(RECEIPT,F_OK)==0) return 2;
     if (signal(SIGTERM,stop_requested)==SIG_ERR || signal(SIGINT,stop_requested)==SIG_ERR) return 2;
     FILE *log = fopen(LOGF, "w");
 #define L(...) do { if (log) { fprintf(log, __VA_ARGS__);  } } while (0)
@@ -230,7 +236,7 @@ int main(int argc, char **argv) {
     memset(&p,0,sizeof p);
     p.kind=BMWS_PERCENT;
     strcpy(p.text,"INDITAS");
-    int shown=0, show_attempted=0, result=1;
+    int shown=0, show_attempted=0, result=1, cleanup_ok=1;
     int last_pct=-1, last_kind=-1;
     char last_msg[64]="";
     long start=monotonic_sec(), done=-1;
@@ -266,13 +272,22 @@ int main(int argc, char **argv) {
         }
         pause_frame();
     }
-    unlink(READY);
-    if (show_attempted) { int hmi[1] = {HMI_CID}; rc = lmgrShowDisplayables(hmi, 1, 0); L("ShowDisplayables(%d) %d\n", HMI_CID, rc); if (rc!=0) result=1; }
+    if (show_attempted) { int hmi[1] = {HMI_CID}; rc = lmgrShowDisplayables(hmi, 1, 0); L("ShowDisplayables(%d) %d\n", HMI_CID, rc); if (rc!=0) cleanup_ok=0; }
     for (int i = 0; i < g_n; i++) gf_surface_free(g_sf[i]);   /* contexts go with the process */
     rc = lmgrUnregisterDisplayable(cid);
     L("Unregister %d\n", rc);
-    if (rc!=0) result=1;
-    lmgrComponentDisconnect();
+    if (rc!=0) cleanup_ok=0;
+    if (lmgrComponentDisconnect()!=0) cleanup_ok=0;
+    if (access(READY,F_OK)==0 && unlink(READY)!=0) cleanup_ok=0;
+    if (cleanup_ok) {
+        FILE *receipt=fopen(RECEIPT,"w");
+        if (!receipt) result=1;
+        else {
+            int wrote=fprintf(receipt,"DISPLAY_RESTORED=YES\nDISPLAY_TERMINAL=%s\n",
+                  result==0 ? (p.kind==BMWS_ERROR ? "ERROR" : "SUCCESS") : "INCOMPLETE");
+            if (fclose(receipt)!=0 || wrote<0) result=1;
+        }
+    } else result=1;
     if (log) fclose(log);
     return result;
 }

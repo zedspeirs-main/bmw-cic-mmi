@@ -103,3 +103,47 @@ python3 build_interactive_qnx.py --out /tmp/bmws-menu-candidate
 ```
 Neither build path generates an installation stick. No automatic reboot or
 flash writes are enabled in the developer preview.
+
+## Read-only USB preview orchestration
+
+`launch-passive.sh` now connects the renderer to the exact RC1 preflight.
+It stages the renderer into flat `/tmp` using cmp verification and waits
+for DISPLAY_READY before CHECK. Only CHECK is reachable; this path never
+runs INSTALL or requests a CIC restart. The renderer publishes a separate
+receipt only after returning the screen to the HMI and successfully
+unregistering/disconnecting. A successful preflight is not a successful
+preview until the receipt confirms SUCCESS. Error and incomplete display
+states are distinct; an uncertain restore retains the session guard rather
+than killing an unknown process or silently starting a new session.
+
+`package_preview.py` prepares a future stationary-test USB archive from
+the hash-pinned 0.2.16 RC1 ZIP, the SH4 candidate and **actual CIC provider
+libraries**. It repeats the offline provider audit, verifies the candidate
+hash/report, and constructs a CHECK-only alpha script from the existing
+preflight, omitting every flash transaction routine. It encodes the USB
+wrapper with the project's existing encdec_sh tool. The original RC1 USB
+wrapper and write-capable alpha script are not copied. The archive has a
+separate read-only identifier and can run only once until its USB test log
+is removed. Nothing is installed or rebooted.
+
+Example (paths illustrative; requires actual providers and their dependency
+closure):
+```sh
+python3 package_preview.py --rc1 /path/to/BMWS-CIC-AA-0.2.16-RC1.zip \
+  --candidate /path/to/sh4-candidate \
+  --provider /path/to/libc.so.2 --provider /path/to/libgf.so.1 \
+  --provider /path/to/libproject_qnxapp_collect_srvlayermanager_client.so \
+  --out /tmp/BMWS-CIC-READONLY-PREVIEW.zip
+```
+
+Additional host regression checks:
+```sh
+python3 test_launch_passive.py -v
+python3 test_package_preview.py -v
+sh -n launch-passive.sh
+sh -n preview-wrapper.sh
+# test_splash also accepts draw-fail and restore-fail
+```
+
+No preview ZIP is provided by the normal CI build; target library evidence
+and real QNX graphics validation remain required.
