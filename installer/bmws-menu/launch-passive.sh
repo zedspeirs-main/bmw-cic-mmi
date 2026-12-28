@@ -32,6 +32,11 @@ for f in "$NATIVE" "$PROGRESS" "$READY" "$RECEIPT" "$LOCK"; do
 done
 # Atomic ownership on the target's flat /tmp; no mkdir, mktemp or pkill.
 ( set -C; printf '%s\n' "$$" > "$LOCK" ) 2>/dev/null || exit 2
+# An interactive menu may still own the display or the controller.
+# Inspect after acquiring our own guard to prevent concurrent startup.
+for f in "$TMP/bmws_menu.lock" "$TMP/bmws_inst.state" "$TMP/bmws_instmenu" "$TMP/bmws_menu_receipt" "$TMP/bmws_inst_choice"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$LOCK"; exit 2; fi
+done
 printf 'RUNNING=PREVIEW_%s\n' "$ACTION" > "$LOG" || { rm -f "$LOCK"; exit 2; }
 PID=
 RESTORED=0

@@ -22,6 +22,10 @@ jobs:
       - name: Host regression checks
         working-directory: installer/bmws-menu
         run: |
+          python3 test_menu_handoff.py -v
+          cc -std=c99 test_menu_selection.c -o /tmp/bmws-menu-selection
+          /tmp/bmws-menu-selection
+          cc -std=gnu99 -fsyntax-only -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -DIM_VERSION='"0.1-preview"' -Ihost-syntax -I../../cpl/src/plugin instmenu.c
           python3 test_dispatch.py -v
           python3 test_launch_passive.py -v
           python3 test_package_preview.py -v

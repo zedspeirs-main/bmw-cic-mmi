@@ -410,6 +410,28 @@ static int im_mute(const im_io *io, im_ctrl *c) {
     return IM_OK;
 }
 
+/* Plan ownership BEFORE any gate write. The caller persists all planned
+ * original modes in its recovery journal before applying them. A planned
+ * gate is marked muted even if the write later fails (or its readback fails),
+ * so the common restore path can safely inspect it. */
+static int im_plan_mute(const im_io *io,im_ctrl *c) {
+    im_u32 orig;
+    if(im_rd32(io,c->gate,&orig)) return IM_ERR_READ;
+    if(orig==IM_SENTINEL) return IM_ERR_STATE;
+    c->muted=im_is_active_mode(orig);
+    c->saved=orig;
+    return IM_OK;
+}
+static int im_apply_mute(const im_io *io,im_ctrl *c) {
+    im_u32 v;
+    if(im_rd32(io,c->gate,&v)) return IM_ERR_READ;
+    if(v!=c->saved) return IM_ERR_STATE;
+    if(!c->muted) return IM_OK;
+    if(im_wr32(io,c->gate,IM_SENTINEL)) return IM_ERR_WRITE;
+    if(im_rd32(io,c->gate,&v) || v!=IM_SENTINEL) return IM_ERR_WRITE;
+    return IM_OK;
+}
+
 /* Called now and then while muted: if HmiMain wrote a new power mode over the sentinel,
  * take it as the value to put back and mute again. Returns 1 when that happened. */
 static int im_keep_muted(const im_io *io, im_ctrl *c, int *rc) {

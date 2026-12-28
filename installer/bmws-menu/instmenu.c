@@ -1,50 +1,14 @@
-/* instmenu: the install stick's menu and progress screen for the CIC, run by the stick's
- * copie_scr.sh beside HmiMain. Nothing of it is installed.
- *
- *   instmenu [cpl] [aa] [has-cpl] [has-aa]
- *                         the menu: "CIC MMI", under it the stick's version and whether the CIC
- *                         supports the plugins (codingtool reads REMOTE_HMI aktiv; read only),
- *                         and the running HmiMain is a build CarPlay has a profile for (instmenu_build.h;
- *                         else the menu is only Extract FS0 and Close, under "CIC Unsupported"),
- *                         then Install both (when the stick carries both plugins; Update both
- *                         when both are installed), Install CarPlay, Install Android Auto (cpl,
- *                         aa: what the stick carries; Update ... for one that is installed),
- *                         Uninstall CarPlay, Uninstall Android Auto (has-cpl, has-aa: what is
- *                         installed on the CIC; each asks once more), Config, Close. Config:
- *                         Auto-open, nosvs.on and Drive side (LHD/RHD) toggles (CarPlay installed or on the
- *                         stick: before the first install only the stick's CPLSET/ is set),
- *                         Extract FS0 (raw copy of the CIC's flash to CICVER/, no restart), Back.
- *                         Close after a toggle that changed the CIC asks Restart now (/tmp/bmws_inst_reboot: the launcher
- *                         restarts the CIC) or Later. Every text on the screen but the bottom left line:
- *                         instmenu_text.h.
- *                         The choice goes to
- *                         /tmp/bmws_inst_choice ("both", "cpl", "aa", "uncpl", "unaa", "cancel", or
- *                         "none <code>" when there is no menu), then the progress of /tmp/bmws_inst_progress is shown until
- *                         it says it is done. Bottom right of the menus: the launcher's copy of the
- *                         plugins' logs to the stick (/tmp/bmws_inst_logs).
- *   instmenu restore      gives HmiMain the knob back from /tmp/bmws_inst.state (the launcher
- *                         runs it after the menu, in case the menu could not).
- *
- * The knob: HmiMain's own copy of the iDrive controller's values is read through
- * /proc/<pid>/as (instmenu_core.h says where). While the menu and the install run, HmiMain's
- * controller handlers are muted (their power-mode gate set to a value they ignore), so turning,
- * pressing, tilting and the buttons around the knob do not also move the BMW screen behind; the
- * panel's keys still reach it. The gates are put back on every way out, and by "restore". A
- * restart of the CIC undoes it too.
- *
- * The screen: a layer-manager displayable of its own, drawn with libgf, as aapsplash does
- * (AAPlugin's installer progress screen, whose drawing code and 5x7 font this reuses; the
- * lower-case letters are added).
- *
- * Threads: the menu and the screen (main), the knob (sampler_main: its changes are queued, so a
- * press is not lost while the menu is held up) and the stick (stick_main: the log and the look
- * whether the stick is there, which can take seconds while the plugins' logs are copied to it).
- *
- * Log: /fs/usb0/INSTMENU.TXT (appended: a cancelled menu and the install's own run both stay). */
+/* BMWS Retrofit CIC selection menu, adapted from the upstream instmenu
+ * (see accompanying LICENSE.md and NOTICE.md). Nothing is installed here.
+ * Only the selection is returned; the separate passive renderer displays
+ * progress after HmiMain's controller and display have been restored.
+ * No flash operation or restart is executed by this executable.
+ */
 #include "instmenu_core.h"
 #include "instmenu_build.h"
 #include "instmenu_cic.h"
 #include "instmenu_text.h"
+#include "menu_selection.h"
 #include <devctl.h>
 #include <dirent.h>
 #include <errno.h>
@@ -74,7 +38,7 @@ typedef struct { unsigned nlayers, main_layer_index; unsigned short xres, yres; 
                  int refresh; long reserved[6]; } gf_display_info_t;
 typedef struct { gf_sid_t sid; int w, h; unsigned format, stride; unsigned char *vaddr;
                  unsigned long long paddr; int ncolors; void *colors; unsigned flags;
-                 long reserved[6]; } gf_surface_info_t;
+                 long reserved[6]; unsigned spare[16]; } gf_surface_info_t;
 #pragma pack()
 #define GF_ERR_OK 0
 #define GF_DEVICE_INDEX(n) ((const char *)(n))
@@ -82,7 +46,7 @@ extern int gf_dev_attach(gf_dev_t *, const char *, gf_dev_info_t *);
 extern int gf_display_attach(gf_display_t *, gf_dev_t, unsigned, gf_display_info_t *);
 extern int gf_surface_attach_by_sid(gf_surface_t *, gf_dev_t, gf_sid_t);
 extern void gf_surface_free(gf_surface_t);
-extern gf_surface_info_t *gf_surface_get_info(gf_surface_t, gf_surface_info_t *);
+extern void gf_surface_get_info(gf_surface_t, gf_surface_info_t *);
 extern int gf_context_create(gf_context_t *);
 extern int gf_context_set_surface(gf_context_t, gf_surface_t);
 extern gf_color_t gf_context_set_fgcolor(gf_context_t, gf_color_t);
@@ -104,6 +68,7 @@ extern int lmgrShowDisplayables(int *cids, int n, int display);
 #define CHOICE "/tmp/bmws_inst_choice"
 #define PROGRESS "/tmp/bmws_inst_progress"
 #define STATEF "/tmp/bmws_inst.state"
+#define RECEIPT "/tmp/bmws_menu_receipt"
 #define LOGSTATUS "/tmp/bmws_inst_logs"
 #define REBOOTF "/tmp/bmws_inst_reboot"
 #define CICVER USB "/CICVER"
@@ -344,7 +309,7 @@ static gf_dev_t g_dev;
 static gf_context_t g_ctx;
 static gf_surface_t g_sf[MAXB];
 static gf_context_t g_cx[MAXB];
-static int g_sid[MAXB], g_n, g_w, g_h, g_shown, g_registered;
+static int g_sid[MAXB], g_n, g_w, g_h, g_shown, g_registered, g_draw_error, g_display_error;
 
 /* Surfaces not used (too small) come back at every update: each is logged once. */
 static int sid_said(int sid) {
@@ -360,27 +325,24 @@ static int sid_said(int sid) {
  * 8-bit glyph cache, 1024x624), and painting the menu into that turns every HMI text into blocks. The displayable is
  * double buffered: the other buffer is the back one after an update, and each is painted before each update, or a
  * flip shows an unpainted buffer. A surface that is not the screen's size is never drawn into. */
-static void collect(const int vfb[3]) {
-    int sid = vfb[0], i, rc, first;
-    gf_surface_t sf = 0;
+static int collect(const int vfb[3]) {
+    int sid=vfb[0], i, rc, first;
+    gf_surface_t sf=0;
     gf_surface_info_t si;
     gf_context_t cx;
-    if (sid < 0 || g_n >= MAXB) return;
-    for (i = 0; i < g_n; i++)
-        if (g_sid[i] == sid) return;
-    if ((rc = gf_surface_attach_by_sid(&sf, g_dev, (gf_sid_t)sid)) != GF_ERR_OK) { say("attach sid %d -> %d", sid, rc); return; }
-    memset(&si, 0, sizeof si);
-    gf_surface_get_info(sf, &si);
-    first = !sid_said(sid);
-    if (first) say("sid %d: %dx%d fmt %x stride %u", sid, si.w, si.h, si.format, si.stride);
-    if (si.w != g_w || si.h != g_h) {
-        if (first) say("ERROR sid %d is not the screen's %dx%d: not drawn into", sid, g_w, g_h);
-        gf_surface_free(sf);
-        return;
-    }
-    if (gf_context_create(&cx) != GF_ERR_OK) { gf_surface_free(sf); return; }
-    if (gf_context_set_surface(cx, sf) != GF_ERR_OK) { gf_surface_free(sf); return; }
-    g_sf[g_n] = sf; g_cx[g_n] = cx; g_sid[g_n] = sid; g_n++;
+    if (sid<0) return -1;
+    for (i=0;i<g_n;i++) if (g_sid[i]==sid) return 0;
+    if (g_n>=MAXB) return -1;
+    if ((rc=gf_surface_attach_by_sid(&sf,g_dev,(gf_sid_t)sid))!=GF_ERR_OK) { say("attach sid %d -> %d",sid,rc); return -1; }
+    memset(&si,0,sizeof si);
+    gf_surface_get_info(sf,&si);
+    first=!sid_said(sid);
+    if(first) say("sid %d: %dx%d fmt %x stride %u",sid,si.w,si.h,si.format,si.stride);
+    if(si.w!=g_w || si.h!=g_h) { gf_surface_free(sf); return -1; }
+    if(gf_context_create(&cx)!=GF_ERR_OK) { gf_surface_free(sf); return -1; }
+    if(gf_context_set_surface(cx,sf)!=GF_ERR_OK) { gf_surface_free(sf); return -1; }
+    g_sf[g_n]=sf; g_cx[g_n]=cx; g_sid[g_n]=sid; g_n++;
+    return 0;
 }
 
 static int screen_open(void) {
@@ -395,33 +357,35 @@ static int screen_open(void) {
     g_w = dpi.xres;
     g_h = dpi.yres;
     say("display %dx%d", g_w, g_h);
+    if(g_w<480 || g_h<360 || g_w>2048 || g_h>1200) return -1;
     if ((rc = lmgrComponentConnect()) != 0) { say("lmgrComponentConnect %d", rc); return -1; }
     if ((rc = lmgrRegisterDisplayable(CID, g_w, g_h, 0)) != 0) { say("lmgrRegisterDisplayable %d", rc); lmgrComponentDisconnect(); return -1; }
     g_registered = 1;
     if ((rc = lmgrGetVfb(CID, vfb)) != 0) { say("lmgrGetVfb %d", rc); return -1; }
-    collect(vfb);
-    if (!g_n) { say("no usable surface"); return -1; }
+    if (collect(vfb)!=0 || !g_n) { say("no usable surface"); return -1; }
     return 0;
 }
 
-static void screen_close(void) {
-    int i, rc;
-    if (g_shown) {
-        int hmi[1] = {HMI_CID};
-        rc = lmgrShowDisplayables(hmi, 1, 0);
-        say("screen back to the HMI: %d", rc);
+static int screen_close(void) {
+    int i, bad=0;
+    if(g_shown) {
+        int hmi[1]={HMI_CID};
+        int rc=lmgrShowDisplayables(hmi,1,0);
+        say("screen back to the HMI: %d",rc);
+        if(rc!=0) bad=1;
     }
-    for (i = 0; i < g_n; i++) gf_surface_free(g_sf[i]);
-    if (g_registered) {
-        lmgrUnregisterDisplayable(CID);
-        lmgrComponentDisconnect();
+    for(i=0;i<g_n;i++) gf_surface_free(g_sf[i]);
+    if(g_registered) {
+        if(lmgrUnregisterDisplayable(CID)!=0) bad=1;
+        if(lmgrComponentDisconnect()!=0) bad=1;
     }
+    return bad ? -1 : 0;
 }
 
 static void rect(int x, int y, int w, int h, gf_color_t c) {
     if (w <= 0 || h <= 0) return;
     gf_context_set_fgcolor(g_ctx, c);
-    gf_draw_rect(g_ctx, x, y, x + w - 1, y + h - 1);
+    if(gf_draw_rect(g_ctx, x, y, x + w - 1, y + h - 1)!=GF_ERR_OK) g_draw_error=1;
 }
 
 static int text_w(const char *s, int sc) { return (int)strlen(s) * 6 * sc - sc; }
@@ -437,7 +401,7 @@ static void text(int x, int y, const char *s, int sc, gf_color_t c) {
         for (r = 0; r < 8; ++r)
             for (col = 0; col < 5; ++col)
                 if (g[r] & (16 >> col))
-                    gf_draw_rect(g_ctx, x + col * sc, y + r * sc, x + col * sc + sc - 1, y + r * sc + sc - 1);
+                    if(gf_draw_rect(g_ctx, x + col * sc, y + r * sc, x + col * sc + sc - 1, y + r * sc + sc - 1)!=GF_ERR_OK) g_draw_error=1;
     }
 }
 
@@ -544,34 +508,36 @@ static void paint(const screen *s) {
     ctext(g_h / 2 + 20, s->line2, 2, C_FG);
 }
 
+static int paint_buffer(const screen *s,int i) {
+    int rc;
+    g_ctx=g_cx[i];
+    if(gf_draw_begin(g_ctx)!=GF_ERR_OK) return -1;
+    g_draw_error=0;
+    paint(s);
+    rc=gf_draw_flush(g_ctx);
+    gf_draw_end(g_ctx);
+    return rc==GF_ERR_OK && !g_draw_error ? 0 : -1;
+}
 static void show(const screen *s) {
-    int i, rc, nb, vfb[3] = {-1, -1, -1};
-    for (i = 0; i < g_n; i++) {
-        g_ctx = g_cx[i];
-        if (gf_draw_begin(g_ctx) != GF_ERR_OK) continue;
-        paint(s);
-        gf_draw_flush(g_ctx);
-        gf_draw_end(g_ctx);
+    int i, nb, vfb[3]={-1,-1,-1};
+    if(g_display_error) return;
+    for(i=0;i<g_n;i++) if(paint_buffer(s,i)!=0) goto fail;
+    if(lmgrUpdateVfb(CID)!=0) goto fail;
+    nb=g_n;
+    if(lmgrGetVfb(CID,vfb)!=0 || collect(vfb)!=0) goto fail;
+    if(g_n!=nb) {
+        for(i=nb;i<g_n;i++) if(paint_buffer(s,i)!=0) goto fail;
+        if(lmgrUpdateVfb(CID)!=0) goto fail;
     }
-    rc = lmgrUpdateVfb(CID);
-    nb = g_n;
-    if (lmgrGetVfb(CID, vfb) == 0) collect(vfb); /* a flip may hand out a buffer not seen yet */
-    if (g_n != nb) {
-        for (i = nb; i < g_n; i++) {
-            g_ctx = g_cx[i];
-            if (gf_draw_begin(g_ctx) != GF_ERR_OK) continue;
-            paint(s);
-            gf_draw_flush(g_ctx);
-            gf_draw_end(g_ctx);
-        }
-        rc = lmgrUpdateVfb(CID);
+    if(!g_shown) {
+        int cids[1]={CID};
+        g_shown=1; /* attempted show: restore even on uncertain failure */
+        if(lmgrShowDisplayables(cids,1,0)!=0) goto fail;
     }
-    if (!g_shown) {
-        int cids[1] = {CID};
-        int rs = lmgrShowDisplayables(cids, 1, 0);
-        say("UpdateVfb %d, ShowDisplayables %d", rc, rs);
-        g_shown = 1;
-    }
+    return;
+fail:
+    say("ERROR display operation failed");
+    g_display_error=1;
 }
 
 static void message(const char *title, const char *l1, const char *l2, int err) {
@@ -607,9 +573,10 @@ static int state_write(int pid, const im_ctrl *c, int n) {
     FILE *f = fopen(STATEF, "w");
     int i, ok;
     if (!f) return -1;
-    fprintf(f, "%d\n", pid);
-    for (i = 0; i < n; i++) if (c[i].muted) fprintf(f, "%u %u\n", c[i].gate, c[i].saved);
-    ok = fclose(f) == 0;
+    ok=1;
+    if(fprintf(f,"%d\n",pid)<0) ok=0;
+    for(i=0;i<n;i++) if(c[i].muted && fprintf(f,"%u %u\n",c[i].gate,c[i].saved)<0) ok=0;
+    if(fclose(f)!=0) ok=0;
     return ok ? 0 : -1;
 }
 
@@ -624,7 +591,7 @@ static int unmute_all(const im_io *io, im_ctrl *c, int n) {
         say("knob given back to HmiMain at 0x%08x (gate %u): %s", c[i].obj, c[i].saved, rc ? "FAILED" : "ok");
         if (rc) bad++;
     }
-    if (!bad) unlink(STATEF);
+    if (!bad && unlink(STATEF)!=0 && errno!=ENOENT) bad=1;
     return bad ? -1 : 0;
 }
 
@@ -1069,12 +1036,14 @@ static int uninstall_menu_build(const char *code, item *it, screen *s) {
 }
 
 /* cpl, aa: on the stick; inst_cpl, inst_aa: installed on the CIC. Returns the number of items. */
-static int main_menu_build(int cpl, int aa, int inst_cpl, int inst_aa, item *it) {
-    int n = 0;
-    (void)cpl; (void)inst_cpl;
-    it[n].label = "Bezaras"; it[n++].code = "cancel";
-    it[n].label = "Kompatibilitas ellenorzese"; it[n++].code = "check";
-    if (aa) { it[n].label = inst_aa ? "Android Auto frissitese" : "Android Auto 0.2.16"; it[n++].code = "aa"; }
+static int main_menu_build(int allow_write, item *it) {
+    int n=0;
+    it[n].label="Bezaras"; it[n++].code="cancel";
+    it[n].label="Kompatibilitas ellenorzese"; it[n++].code="check";
+    if(allow_write) {
+        it[n].label="Android Auto frissitese"; it[n++].code="aa";
+        it[n].label="AA visszaallitasa 0.2.15"; it[n++].code="rollback";
+    }
     return n;
 }
 
@@ -1086,13 +1055,14 @@ static void main_menu_screen(screen *s, const item *it, int n, int support) {
     snprintf(s->sub, sizeof s->sub, "%s - %s", T_VERSION, im_support_text(support));
 }
 
-static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
-    item mainv[IM_MAX_ITEMS];
+static int run(int allow_write, const char **selected) {
+    item mainv[IM_MAX_ITEMS], confirmv[2];
     const item *items;
-    int nmain = 0, n, pid, rc, i, done = 0, redraw, changed = 0, restart = 0, support;
+    int nmain = 0, n, pid, rc, i, redraw, support;
     im_u32 base = 0;
     char path[40];
-    const char *which = "", *doing = T_INSTALLING, *failed = T_INSTALL_FAILED;
+    const char *which = "", *pending="cancel";
+    bmws_selection selection;
     const IbaProfile *prof;
     knob_t k;
     im_menu m;
@@ -1100,15 +1070,17 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
     im_cic_env cenv;
     static sampler smp;
     im_io sio;
-    unsigned long t0 = now_ms(), idle0, check0, logs0;
+    unsigned long idle0, check0, logs0;
     int nturns = 0, nccs = 0, sfd;
 
     cic_env_init(&cenv);
 
-    nmain = main_menu_build(has_cpl, has_aa, inst_cpl, inst_aa, mainv);
+    nmain = main_menu_build(allow_write,mainv);
+    bmws_selection_init(&selection,allow_write);
 
     memset(&k, 0, sizeof k);
     message(T_TITLE, T_LOADING, "", 0);
+    if(g_display_error) return 3;
     support = im_remote_hmi_support(&cenv);
     say("support: %s", im_support_text(support));
     pid = hmi_pid(&base);
@@ -1154,20 +1126,24 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
         close(k.fd);
         return give_up("instmenu.ctrl.not_found", T_CTRL_NOT_FOUND);
     }
-    for (i = 0; i < k.n; i++) {
-        if ((rc = im_mute(&k.io, &k.c[i])) != IM_OK) {
-            say("controller %d: mute code %d", i, rc);
-            unmute_all(&k.io, k.c, k.n);
+    for(i=0;i<k.n;i++) {
+        if(im_plan_mute(&k.io,&k.c[i])!=IM_OK) {
             close(k.fd);
-            return give_up("instmenu.ctrl.mute_failed", T_CTRL_BUSY);
+            return give_up("instmenu.ctrl.plan_failed",T_CTRL_BUSY);
         }
-        say("controller %d: %s", i, k.c[i].muted ? "muted" : "not muted (HmiMain ignores the knob in this power mode)");
     }
-    if (state_write(pid, k.c, k.n) != 0) {
-        say("ERROR state file %s: errno %d", STATEF, errno);
-        unmute_all(&k.io, k.c, k.n);
+    if(state_write(pid,k.c,k.n)!=0) {
+        /* No writes have been issued: leave an uncertain journal in place. */
         close(k.fd);
-        return give_up("instmenu.state.failed", T_CTRL_BUSY);
+        return give_up("instmenu.state.failed",T_CTRL_BUSY);
+    }
+    for(i=0;i<k.n;i++) {
+        if(g_stop || g_display_error || (rc=im_apply_mute(&k.io,&k.c[i]))!=IM_OK) {
+            say("controller %d: mute cancelled or failed",i);
+            unmute_all(&k.io,k.c,k.n);
+            close(k.fd);
+            return give_up("instmenu.ctrl.mute_failed",T_CTRL_BUSY);
+        }
     }
 
     sio.ctx = &sfd; sio.rd = as_rd; sio.wr = as_wr;
@@ -1192,135 +1168,73 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
     for (;;) {
         int r = IM_MENU_NONE;
         im_event e;
-        if (g_stop) { say("stopped by a signal"); write_choice("cancel"); break; }
-        if (!stick_present()) { say("stick removed"); write_choice("cancel"); break; }
-        if (flag_get(&smp.mx, &smp.failed)) {
-            say("controller %d: knob read: errno %d", smp.failed - 1, smp.err);
-            sampler_end(&smp);
-            close(sfd);
-            unmute_all(&k.io, k.c, k.n);
-            close(k.fd);
-            return give_up("instmenu.ctrl.read_failed", T_CTRL_LOST);
+        if(g_stop || g_display_error || !stick_present()) { pending="cancel"; break; }
+        /* Check the gate state before accepting any action. */
+        knob_keep(&k,&check0);
+        if(g_stop) { pending="cancel"; break; }
+        if(flag_get(&smp.mx,&smp.failed)) {
+            say("controller read failed: %d",smp.err);
+            pending="cancel"; g_stop=1; break;
         }
-        while (r != IM_MENU_CHOSEN && sampler_next(&smp, &e)) { /* every controller HmiMain acts on */
-            int ri = im_menu_feed(&m, e.c, e.pos, e.push);
-            if (nturns < LOG_TURNS) {
-                nturns++;
-                say("controller %d: knob %d, push %d%s", e.c, e.pos, e.push,
-                    ri == IM_MENU_MOVED ? ": moved" : ri == IM_MENU_CHOSEN ? ": pressed" : "");
-                say_raw(e.c, k.c[e.c].kind, e.raw);
+        while(r!=IM_MENU_CHOSEN && sampler_next(&smp,&e)) {
+            int ri=im_menu_feed(&m,e.c,e.pos,e.push);
+            if(nturns<LOG_TURNS) { nturns++; say("controller %d: knob %d, push %d",e.c,e.pos,e.push); }
+            if(ri!=IM_MENU_NONE) r=ri;
+        }
+        if(r!=IM_MENU_NONE) idle0=now_ms();
+        if(r==IM_MENU_CHOSEN) {
+            int change=bmws_selection_choose(&selection,m.sel);
+            if(change<=0) {
+                pending=change==0 ? bmws_selection_code(selection.result):"cancel";
+                break;
             }
-            if (ri != IM_MENU_NONE) r = ri;
-        }
-        if (r != IM_MENU_NONE) idle0 = now_ms();
-        if (r == IM_MENU_CHOSEN) {
-            const char *code = items[m.sel].code;
-            say("chosen: %s", items[m.sel].label);
-            if (strcmp(code, "cancel") && strcmp(code, "check") && strcmp(code, "aa")) code = "cancel";
-            if (write_choice(code) != 0) {
-                sampler_end(&smp);
-                close(sfd);
-                unmute_all(&k.io, k.c, k.n);
-                close(k.fd);
-                return give_up("instmenu.choice.write_failed", T_CANNOT_START);
+            if(selection.page==BMWS_MAIN) {
+                items=mainv; n=nmain;
+                main_menu_screen(&s,items,n,support);
+            } else {
+                confirmv[0].label="Megsem"; confirmv[0].code="back";
+                confirmv[1].label="Igen, folytatas"; confirmv[1].code=bmws_selection_code(selection.pending);
+                items=confirmv; n=2;
+                menu_screen(&s,selection.pending==BMWS_UPDATE?"AA frissites jovahagyasa":"AA visszaallitas jovahagyasa",items,n);
             }
-            done = strcmp(code, "cancel") ? 2 : 1;
-            if (!strcmp(code, "check")) doing = "Ellenorzes...";
-            else if (!strcmp(code, "aa")) doing = T_UPDATING;
-            break;
+            /* Discard queued presses from the previous page. First fresh
+             * sample is baseline; holding the button cannot confirm. */
+            im_menu_init(&m,n);
+            show(&s); sampler_restart(&smp);
+            idle0=now_ms(); redraw=0; continue;
         }
-        if (m.sel != s.sel) { s.sel = m.sel; redraw = 1; }
-        if (now_ms() - logs0 >= 150) { logs0 = now_ms(); redraw |= logs_poll(&s); }
-        if (redraw) { show(&s); redraw = 0; }
-        if (now_ms() - idle0 > MENU_IDLE_S * 1000UL) { say("no input for %d s: cancel", MENU_IDLE_S); write_choice("cancel"); break; }
-        knob_keep(&k, &check0);
+        if(m.sel!=s.sel) { s.sel=m.sel; redraw=1; }
+        if(now_ms()-logs0>=150) { logs0=now_ms(); redraw|=logs_poll(&s); }
+        if(redraw) { show(&s); redraw=0; }
+        if(now_ms()-idle0>MENU_IDLE_S*1000UL) { pending="cancel"; break; }
         usleep(POLL_US);
     }
     sampler_end(&smp);
     close(sfd);
-
-    if (done != 2) {
-        /* the logs may still be copying: stay (knob muted) until they are, at most LOGS_WAIT_S */
-        unsigned long w0 = now_ms();
-        memset(&s, 0, sizeof s);
-        s.kind = SCR_MSG;
-        strcpy(s.title, T_TITLE);
-        strcpy(s.line1, restart ? T_RESTARTING
-                        : changed == TOGGLE_CIC ? T_APPLIES_LATER
-                        : changed == TOGGLE_STICK ? T_SAVED_ON_STICK : T_NOTHING_CHANGED);
-        logs_poll(&s);
-        show(&s);
-        while (stick_present() && !g_stop && (now_ms() - w0 < 3000 || (s.logs == LOGS_COPYING && now_ms() - w0 < LOGS_WAIT_S * 1000UL))) {
-            if (logs_poll(&s)) show(&s);
-            knob_keep(&k, &check0);
-            usleep(150000);
-        }
-        unmute_all(&k.io, k.c, k.n);
-        close(k.fd);
-        return 0;
-    }
-
-    /* the install's progress (the knob stays muted: presses would reach the BMW screen behind) */
-    {
-        im_prog p, last;
-        int held = 0;
-        unsigned long hold0 = 0;
-        char line[160];
-        memset(&last, 0, sizeof last);
-        last.kind = -1;
-        for (;;) {
-            int changed;
-            if (g_stop) { say("stopped by a signal"); break; }
-            if (!stick_present()) { say("stick removed"); break; }
-            if (now_ms() - t0 > MAX_S * 1000UL) { say("ERROR running for %d s: quitting", MAX_S); break; }
-            memset(&p, 0, sizeof p);
-            if (readline_file(0, PROGRESS, line, sizeof line)) im_parse_progress(line, readline_file, 0, &p);
-            else { p.kind = IM_PROG_PCT; p.pct = 0; strcpy(p.text, T_STARTING); }
-            if (p.kind == IM_PROG_EXIT) { say("progress: EXIT"); break; }
-            changed = p.kind != IM_PROG_NONE && (p.kind != last.kind || p.pct != last.pct || strcmp(p.text, last.text) ||
-                                                 strcmp(p.title, last.title));
-            if (changed) {
-                memset(&s, 0, sizeof s);
-                s.kind = SCR_PROG;
-                s.err = p.kind == IM_PROG_ERR;
-                s.pct = p.pct;
-                im_copy(s.title, p.title[0] ? p.title : T_TITLE, sizeof s.title);
-                strcpy(s.sub, s.err ? failed : s.pct >= 100 ? T_DONE : doing);
-                im_copy(s.line1, p.text, sizeof s.line1);
-                show(&s);
-                say("progress: %s %d %s", p.title, p.kind == IM_PROG_ERR ? -1 : p.pct, p.text);
-                last = p;
-                held = s.err || s.pct >= 100;
-                hold0 = now_ms();
-            }
-            if (held && now_ms() - hold0 > HOLD_S * 1000UL) break;
-            knob_keep(&k, &check0);
-            usleep(200000);
-        }
-    }
-    unmute_all(&k.io, k.c, k.n);
+    check0=0;
+    knob_keep(&k,&check0);
+    rc=unmute_all(&k.io,k.c,k.n);
     close(k.fd);
+    if(rc!=0 || g_display_error) return 3;
+    if(g_stop || !stick_present()) pending="cancel";
+    *selected=pending;
     return 0;
 }
 
 int main(int argc, char **argv) {
-    int i, has_cpl = 0, has_aa = 0, inst_cpl = 0, inst_aa = 0, rc, prc;
+    int allow_write=0,rc,prc;
+    const char *selected="cancel";
     struct sched_param sp;
-    g_log = fopen(LOGF, "a");
-    say("=== instmenu %s", argc > 1 ? argv[1] : "");
-    if (argc == 2 && !strcmp(argv[1], "restore")) {
-        rc = restore();
-        if (g_log) fclose(g_log);
+    g_log=fopen(LOGF,"a");
+    if(argc==2 && !strcmp(argv[1],"restore")) {
+        rc=restore();
+        if(g_log) fclose(g_log);
         return rc;
     }
-    for (i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "cpl")) has_cpl = 1;
-        else if (!strcmp(argv[i], "aa")) has_aa = 1;
-        else if (!strcmp(argv[i], "has-cpl")) inst_cpl = 1;
-        else if (!strcmp(argv[i], "has-aa")) inst_aa = 1;
-        else { say("ERROR unknown argument %s", argv[i]); write_choice("none instmenu.usage"); return 2; }
-    }
-    if (has_cpl || inst_cpl || !has_aa) { say("ERROR nothing to offer"); write_choice("none instmenu.usage"); return 2; }
+    if(argc!=2) return 2;
+    if(!strcmp(argv[1],"select-write")) allow_write=1;
+    else if(strcmp(argv[1],"select-check")) return 2;
+    if(access(STATEF,F_OK)==0 || access(CHOICE,F_OK)==0 || access(RECEIPT,F_OK)==0) return 2;
     {
         char ft[FOOT_LEN + 1];
         if (foot(ft) != 0) { say("ERROR instmenu.screen.failed"); write_choice("none instmenu.screen.failed"); return 2; }
@@ -1340,8 +1254,15 @@ int main(int argc, char **argv) {
         stick_end();
         return 2;
     }
-    rc = run(has_cpl, has_aa, inst_cpl, inst_aa);
-    screen_close();
+    rc=run(allow_write,&selected);
+    if(screen_close()!=0) rc=3;
+    if(access(STATEF,F_OK)==0) rc=3;
+    if(g_stop) selected="cancel";
+    /* Publish only AFTER both ownership domains have been released. */
+    if(rc==0) {
+        if(write_choice(selected)!=0 ||
+            im_write_line(RECEIPT,"MENU_RESTORED=YES")!=0) rc=3;
+    }
     say("exit %d", rc);
     stick_end();
     if (g_log) fclose(g_log);

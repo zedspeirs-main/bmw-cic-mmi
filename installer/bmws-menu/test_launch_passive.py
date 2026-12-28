@@ -7,7 +7,7 @@ import unittest
 HERE=Path(__file__).resolve().parent
 
 class PassiveLauncherTests(unittest.TestCase):
-    def run_case(self, mode, check_result="pass", stale=False, action="check", transaction=False, readonly=False, no_change=False):
+    def run_case(self, mode, check_result="pass", stale=False, action="check", transaction=False, readonly=False, no_change=False, menu_stale=""):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
             usb=root/"usb"
@@ -63,6 +63,7 @@ INSTALL|ROLLBACK)
 esac
 """)
             if stale:(tmp/"bmws_splash.lock").write_text("previous")
+            if menu_stale:(tmp/menu_stale).write_text("previous")
             p=subprocess.run(["sh",str(HERE/"launch-passive.sh"),str(usb),str(tmp),"sh",action],
                              env=dict(os.environ,TEST_TMP=str(tmp),TEST_USB=str(usb),TEST_MODE=mode,TEST_CHECK=check_result,TEST_NO_CHANGE="yes" if no_change else "no"),
                              capture_output=True,text=True,timeout=30)
@@ -127,6 +128,10 @@ esac
         self.assertEqual((rc,calls,files),(0,["CHECK","INSTALL"],[]),log)
         self.assertIn("TRANSACTION_RESULT=NO_CHANGE",log)
         self.assertIn("REBOOT_ELIGIBLE=NO",log)
+    def test_menu_guard_blocks_passive(self):
+        for f in ("bmws_menu.lock","bmws_inst.state","bmws_instmenu","bmws_menu_receipt","bmws_inst_choice"):
+            rc,log,calls,files=self.run_case("success",menu_stale=f)
+            self.assertEqual((rc,calls,files),(2,[],[f]),log)
     def test_stale_guard_not_replaced(self):
         rc,log,calls,files=self.run_case("success",stale=True)
         self.assertEqual((rc,calls,files),(2,[],["bmws_splash.lock"]),log)

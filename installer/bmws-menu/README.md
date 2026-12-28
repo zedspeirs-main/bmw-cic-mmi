@@ -20,8 +20,9 @@ palette, Hungarian ASCII text and a numerical percent display.
 - Progress is based on actual stages: preflight, backup/update, read-only
   flash, completion. A failed stage displays a red error; success requires
   exit status and expected markers, not merely a timer.
-- The preview launcher only permits CHECK: AA install selection produces
-  an explicit validation-stage error. It cannot automatically install or reboot.
+- The released preview packager is CHECK-only. The interactive development
+  launcher requires a separate transaction marker to expose update/rollback.
+  Neither launcher automatically reboots the CIC.
 - CarPlay installation, upstream uninstall, config and flash-copy actions are
   not exposed by the BMWS menu or dispatcher. No phone data reset.
 - `BMWSINSTALL.TXT` and `BMWSSTAGE.TXT` on USB hold textual stage results.
@@ -175,3 +176,37 @@ surface info ABI offsets are checked at SH4 compile time. The graphics
 mock includes misleading alpha/UID values, alternating back buffers and
 failure to attach the second buffer. Neither host mocks nor ELF checks
 prove the target display API or OEM-warning priority.
+
+## iDrive selection handoff (development only)
+
+The interactive executable now only selects an action. CHECK-only mode has
+Close and Compatibility Check. The developer transaction mode also offers
+AA update and rollback to 0.2.15, each with a separate confirmation screen
+whose default is Cancel. The menu discards old queued knob events when
+changing pages. It plans controller ownership before writing, records the
+original gates in the temporary journal, and stops on a mode or display
+failure rather than taking ownership again.
+
+The launcher requires a successful native exit, `MENU_RESTORED=YES`, a
+valid action, and a missing controller journal. Only then does it remove
+its guard and invoke the separate passive renderer. Both launchers use
+mutually exclusive session guards; unknown restoration preserves the
+guard and no subsequent action is started. No reboot is requested.
+The ordinary read-only USB packager still contains no interactive
+executable and does not invoke this development launcher.
+
+Host checks (the QNX declarations in host-syntax are deliberately dummy
+types, prohibited on target, and are **never** linked; this is a C syntax
+check, not QNX ABI verification):
+
+```sh
+cc -std=c99 test_menu_selection.c -o /tmp/bmws-menu-selection
+/tmp/bmws-menu-selection
+python3 test_menu_handoff.py -v
+cc -std=gnu99 -fsyntax-only -Werror=implicit-function-declaration \
+  -Werror=incompatible-pointer-types -DIM_VERSION='"0.1-preview"' \
+  -Ihost-syntax -I../../cpl/src/plugin instmenu.c
+```
+
+The native iDrive executable still requires the QNX SDK build and target
+ownership/graphics validation before exposing write actions on a vehicle.
