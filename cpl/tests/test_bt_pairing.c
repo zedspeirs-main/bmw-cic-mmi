@@ -55,7 +55,7 @@ static void policy(void)
     assert(!bt_pair_begin(&s,cmd,NULL,0xfffffff0u,1000));bt_pair_tick(&s,0xfffffff0u+1000u);
     assert(s.phase==BT_PAIR_FAILED);
 }
-struct fake {struct bt_hci_usb usb;uint8_t queue[32][257];unsigned sizes[32],r,w,approved,encrypted,acl_step,sdp_answer;};
+struct fake {struct bt_hci_usb usb;uint8_t queue[32][257];unsigned sizes[32],r,w,approved,encrypted,acl_step,sdp_answer,fail_after_auth,cancel_after_auth;};
 static void push(struct fake *f,unsigned ev,const uint8_t *p,unsigned n)
 {unsigned i=f->w++%32;f->queue[i][0]=(uint8_t)ev;f->queue[i][1]=(uint8_t)n;memcpy(f->queue[i]+2,p,n);f->sizes[i]=n+2;}
 static int send(struct bt_hci_usb *u,const uint8_t *p,size_t n)
@@ -97,6 +97,7 @@ static int recv_acl(struct bt_hci_usb *u,uint8_t *p,size_t cap,int ms)
        0,1,0};
     const uint8_t *d;size_t n;unsigned step;
     if(!f->encrypted)return 0;
+    if(f->fail_after_auth)return -1;
     step=f->acl_step++;
     switch(step){
        case 0:case 1:d=open;n=sizeof(open);break;
@@ -125,13 +126,18 @@ static int send_acl(struct bt_hci_usb *u,const uint8_t *p,size_t n)
 int bt_rtl_usb_load_dir(struct bt_hci_usb *u,const char *dir){(void)u;(void)dir;return 0;}
 static int decide(void *u,const struct bt_pair_challenge *c)
 {struct fake *f=u;assert(c->number==123456&&c->peer[0]==1);f->approved=1;return 1;}
-static int cancel(void *u){(void)u;return 0;}
+static int cancel(void *u){struct fake *f=u;return f->cancel_after_auth&&f->encrypted;}
 int main(void)
 {
     struct fake f;struct bt_pair_bond b;uint8_t peer[6];char temp[]="/tmp/cic-pair-XXXXXX",path[128],display[BT_PAIR_NAME_SIZE];struct stat st;
     policy();memset(&f,0,sizeof(f));f.usb.send_cmd=send;f.usb.recv_evt=recv;f.usb.recv_acl=recv_acl;f.usb.send_acl=send_acl;
     assert(!bt_pair_run_named(&f.usb,"CIC",NULL,30000,decide,cancel,&f,&b,display)&&b.type==8&&f.sdp_answer==1);
     assert(!strcmp(display,"HONOR Magic6 Pro"));
+    /* Authenticated phone may close its ACL before SDP is finished. */
+    memset(&f,0,sizeof f);f.usb.send_cmd=send;f.usb.recv_evt=recv;f.usb.recv_acl=recv_acl;f.usb.send_acl=send_acl;f.fail_after_auth=1;
+    assert(!bt_pair_run_named(&f.usb,"CIC",NULL,30000,decide,cancel,&f,&b,NULL)&&b.type==8);
+    memset(&f,0,sizeof f);f.usb.send_cmd=send;f.usb.recv_evt=recv;f.usb.recv_acl=recv_acl;f.usb.send_acl=send_acl;f.cancel_after_auth=1;
+    {struct bt_pair_bond rejected;assert(bt_pair_run_named(&f.usb,"CIC",NULL,30000,decide,cancel,&f,&rejected,NULL)<0&&rejected.type==0);}
     assert(mkdtemp(temp));assert(!bt_pair_store_new(temp,&b));
     assert(!bt_pair_store_set_name(temp,b.peer,display));
     assert(!bt_pair_store_name(temp,b.peer,display)&&!strcmp(display,"HONOR Magic6 Pro"));

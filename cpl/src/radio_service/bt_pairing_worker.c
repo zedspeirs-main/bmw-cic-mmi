@@ -136,7 +136,14 @@ int bt_pair_run_named(struct bt_hci_usb *usb,const char *name,const char *fw,
         bt_pair_tick(&s,(uint32_t)now);
         if(s.phase==BT_PAIR_FAILED)break;
         if(s.phase==BT_PAIR_READY){
-            if(ready_at<0)ready_at=now;
+            if(ready_at<0){
+                ready_at=now;
+                /* Once all SSP, key, authentication and encryption checks
+                 * succeed, a later SDP read/ACL close must not discard the
+                 * authenticated key. Explicit cancellation still wins. */
+                rc=bt_pair_get_bond(&s,out);
+                if(rc)break;
+            }
             /* Best effort only, after authentication. No extra wait beyond
              * the existing SDP window, and never fail enrollment for a name. */
             if(display&&s.connected&&!name_requested){
@@ -147,7 +154,7 @@ int bt_pair_run_named(struct bt_hci_usb *usb,const char *name,const char *fw,
             /* Give the phone time to open SDP and finish service discovery.
              * The absolute enrollment window still bounds authentication.
              * No second candidate is accepted in READY. */
-            if(!s.connected||now-ready_at>=5000){rc=bt_pair_get_bond(&s,out);break;}
+            if(!s.connected||now-ready_at>=5000)break;
         }
         if(bt_pair_get_challenge(&s,&c)){
             int decision=decide(u,&c);
@@ -185,6 +192,7 @@ int bt_pair_run_named(struct bt_hci_usb *usb,const char *name,const char *fw,
         bt_pair_clear(e,sizeof(e));
     }
 done:
+    if(cancel(u))rc=-1;
     if(a.l2)bt_l2cap_destroy(a.l2);
     if(started&&rc)bt_pair_cancel(&s);
     if(controller){

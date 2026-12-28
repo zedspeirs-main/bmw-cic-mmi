@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -123,11 +124,34 @@ done:
     if(rc)radio_diag(2,"Phone management failed. Existing bonds were not replaced.\n");
     return rc;
 }
+/* Owner-lock protected, bounded diagnostic. Never write peer IDs, link
+ * keys, names or comparison codes. Failure to log cannot fail enrollment. */
+static void pair_result(const char *dir,const char *stage,int err,int count)
+{
+    char path[512],tmp[512],line[128];struct stat st;int fd,n,off=0;
+    snprintf(path,sizeof path,"%s/pair-result.txt",dir);
+    if(!lstat(path,&st)){
+        if(!S_ISREG(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&077)||st.st_nlink!=1)return;
+    }else if(errno!=ENOENT)return;
+    snprintf(tmp,sizeof tmp,"%s/.pair-result-XXXXXX",dir);
+    n=snprintf(line,sizeof line,"PAIR_STAGE=%s\nPAIR_ERRNO=%d\nPAIR_COUNT=%d\n",stage,err,count);
+    if(n<=0||n>=(int)sizeof line)return;
+    fd=mkstemp(tmp);if(fd<0)return;
+    if(fchmod(fd,0600))goto done;
+    while(off<n){ssize_t w=write(fd,line+off,n-off);if(w<0&&errno==EINTR)continue;if(w<=0)goto done;off+=(int)w;}
+    if(fsync(fd))goto done;
+    if(close(fd)){fd=-1;goto done;}fd=-1;
+    (void)rename(tmp,path);
+done:
+    if(fd>=0)close(fd);
+    unlink(tmp);
+}
 int main(int argc,char **argv)
 {
     struct cp_rtl_qnx *usb=NULL;struct rtl_usb *wifi=NULL;struct bt_hci_usb *bt=NULL;
     struct approval approval={0};struct bt_pair_bond bond;char display[BT_PAIR_NAME_SIZE]={0};
-    struct sigaction action;int lock=-1,rc=1;int64_t now;
+    struct sigaction action;int lock=-1,rc=1,count=-1,err=0;int64_t now;
+    const char *stage="STORE_PRECHECK";
     struct stat s;
     memset(&action,0,sizeof(action));memset(&bond,0,sizeof(bond));
     if(argc>=2&&(!strcmp(argv[1],"--list")||!strcmp(argv[1],"--auto")||
@@ -152,20 +176,31 @@ int main(int argc,char **argv)
     action.sa_handler=stop;sigemptyset(&action.sa_mask);
     if(sigaction(SIGTERM,&action,NULL)||sigaction(SIGINT,&action,NULL))goto done;
     lock=radio_lock_open_range(argv[1],0,2);if(lock<0)goto done;
-    if(bt_pair_store_count(argv[3])<0)goto done;
+    count=bt_pair_store_count(argv[3]);
+    if(count<0){err=errno;goto done;}
+    stage="USB_OPEN";
+    pair_result(argv[3],"STARTED",0,count);
     now=now_ms();if(now<0||cancelled(NULL))goto done;
     usb=cp_rtl_qnx_open(now+10000,usb_cancel,&wifi,&bt);
-    if(!usb||!bt||cancelled(NULL))goto done;
+    if(!usb||!bt||cancelled(NULL)){err=errno;goto done;}
     if(!ui_mode&&radio_diag(2,"Open Bluetooth settings on the intended phone and select %s. Pairing window: 60 seconds.\n",argv[4]))goto done;
-    if(bt_pair_run_named(bt,argv[4],argv[2],60000,decide,cancelled,&approval,&bond,display)||cancelled(NULL))goto done;
-    if(bt_pair_store_enroll(argv[3],&bond))goto done;
+    stage="AUTHENTICATE";
+    if(bt_pair_run_named(bt,argv[4],argv[2],60000,decide,cancelled,&approval,&bond,display)||cancelled(NULL)){err=errno;goto done;}
+    stage="STORE_WRITE";
+    if(bt_pair_store_enroll(argv[3],&bond)){err=errno;goto done;}
+    stage="STORE_VERIFY";
+    {
+        uint8_t saved[6];
+        count=bt_pair_store_count(argv[3]);
+        if(count<1||bt_pair_store_peer(argv[3],saved)||memcmp(saved,bond.peer,6)){err=errno;goto done;}
+    }
     if(display[0])(void)bt_pair_store_set_name(argv[3],bond.peer,display);
     if(!ui_mode)radio_diag(1,"Enrolled Bluetooth peer %02X:%02X:%02X:%02X:%02X:%02X\n",
         bond.peer[0],bond.peer[1],bond.peer[2],bond.peer[3],bond.peer[4],bond.peer[5]);
-    rc=0;
+    stage="SAVED";rc=0;
 done:
     if(usb)cp_rtl_qnx_close(usb);
-    if(lock>=0)close(lock);
+    if(lock>=0){pair_result(argv[3],stage,err,count);close(lock);}
     bt_pair_clear(&bond,sizeof(bond));bt_pair_clear(&approval,sizeof(approval));
     if(ui_mode)close(ui_fd);
     if(rc)radio_diag(2,"Pairing not enrolled.\n");

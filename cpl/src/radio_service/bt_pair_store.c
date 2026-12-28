@@ -97,7 +97,14 @@ static int publish(const char *dir,const struct bt_pair_bond *rows,int count,int
     for(i=0;i<count;i++)if(write_row(fd,&rows[i]))goto done;
     if(fsync(fd))goto done;
     if(close(fd)){fd=-1;goto done;}fd=-1;
-    if(replace?rename(tmp,target):link(tmp,target))goto done;
+    /* QNX media may support atomic rename but not hard links. All callers
+     * hold the shared exclusive radio lock; the directory is owner-private.
+     * Recheck absence for first enrollment, so no existing bond is replaced. */
+    if(!replace){
+        struct stat st;
+        if(!lstat(target,&st)||errno!=ENOENT)goto done;
+    }
+    if(rename(tmp,target))goto done;
     rc=0;
 done:
     if(fd>=0)close(fd);
