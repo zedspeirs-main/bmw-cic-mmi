@@ -43,7 +43,9 @@ def build(a):
             "-isystem",inc,"-I"+str(ABI),"-Wall","-Wextra","-Werror",
             "-c",HERE/"splash.c","-o",obj)
         objs=[obj]
-        for name in ("start.S","div32.S"):
+        # Reuse the already audited SH4 helpers rather than importing a
+        # Linux GCC runtime symbol into the QNX executable.
+        for name in ("start.S","div32.S","aa_helpers.S"):
             o=w/(name+".o")
             run(a.prefix+"as","-little","--isa=sh4","-o",o,ABI/name)
             objs.append(o)
