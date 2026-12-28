@@ -35,4 +35,9 @@ void bt_pair_clear(void *,size_t);
 int bt_pair_run(struct bt_hci_usb *,const char *name,const char *fw_dir,
     unsigned window_ms,int (*decide)(void *,const struct bt_pair_challenge *),
     int (*cancel)(void *),void *,struct bt_pair_bond *);
+/* Optional display name, independent of successful authentication. */
+#define BT_PAIR_NAME_SIZE 33
+int bt_pair_run_named(struct bt_hci_usb *,const char *,const char *,unsigned,
+    int (*)(void *,const struct bt_pair_challenge *),int (*)(void *),void *,
+    struct bt_pair_bond *,char display[BT_PAIR_NAME_SIZE]);
 #endif

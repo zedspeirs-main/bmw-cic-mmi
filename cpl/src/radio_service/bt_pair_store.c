@@ -221,7 +221,8 @@ int bt_pair_store_set_preference(const char *dir,const uint8_t peer[6])
     struct bt_pair_bond rows[BT_PAIR_MAX_SAVED];char path[512],tmp[512],line[19];struct stat s;
     int n,fd=-1,rc=-1,off=0;
     if(!pref_path(dir,path))return -1;
-    n=load(dir,rows);
+    /* Auto recovery must not depend on a parseable bond file. */
+    n=peer?load(dir,rows):0;
     if(n<0)goto clear;
     /* A reset may repair stale/malformed private metadata, never a symlink
      * or untrusted file. All metadata changes are explicit local actions. */
@@ -244,6 +245,66 @@ done:
 clear:
     store_clear(rows,sizeof rows);return rc;
 }
+/* Display metadata is not authentication evidence. Stored separately to
+ * preserve the tested 53-byte bond format and compatibility with the radio. */
+static int name_path(const char *dir,const uint8_t peer[6],char path[512])
+{
+    if(!peer||!path_ok(dir,path))return 0;
+    snprintf(path,512,"%s/bt_name_%02X%02X%02X%02X%02X%02X.txt",dir,
+        peer[0],peer[1],peer[2],peer[3],peer[4],peer[5]);return 1;
+}
+static int name_trusted(const struct stat *s)
+{
+    return S_ISREG(s->st_mode)&&s->st_uid==geteuid()&&!(s->st_mode&077)&&s->st_nlink==1;
+}
+static int name_valid(const char *s,unsigned n)
+{
+    unsigned i;if(!n||n>=BT_PAIR_NAME_SIZE)return 0;
+    for(i=0;i<n;i++)if((unsigned char)s[i]<32||(unsigned char)s[i]>126)return 0;
+    return 1;
+}
+int bt_pair_store_name(const char *dir,const uint8_t peer[6],char name[BT_PAIR_NAME_SIZE])
+{
+    char path[512],buf[BT_PAIR_NAME_SIZE];struct stat named,s;
+    int fd,flags=O_RDONLY,rc=-1;unsigned used=0;
+    if(!name)return -1;
+    name[0]=0;
+    if(!name_path(dir,peer,path)||lstat(path,&named)||!name_trusted(&named))return -1;
+#ifdef O_NOFOLLOW
+    flags|=O_NOFOLLOW;
+#endif
+    fd=open(path,flags);if(fd<0)return -1;
+    if(fstat(fd,&s)||!name_trusted(&s)||s.st_dev!=named.st_dev||s.st_ino!=named.st_ino)goto done;
+    while(used<sizeof buf){
+        ssize_t n=read(fd,buf+used,sizeof buf-used);
+        if(n<0&&errno==EINTR)continue;
+        if(n<0)goto done;
+        if(!n)break;
+        used+=(unsigned)n;
+    }
+    if(name_valid(buf,used)){memcpy(name,buf,used);name[used]=0;rc=0;}
+done:
+    close(fd);return rc;
+}
+int bt_pair_store_set_name(const char *dir,const uint8_t peer[6],const char *name)
+{
+    char path[512],tmp[512];struct stat s;int fd,rc=-1;unsigned n,off=0;
+    if(!name_path(dir,peer,path))return -1;
+    if(lstat(path,&s)==0){if(!name_trusted(&s))return -1;}
+    else if(errno!=ENOENT)return -1;
+    if(!name||!name[0])return unlink(path)==0||errno==ENOENT?0:-1;
+    n=(unsigned)strlen(name);if(!name_valid(name,n))return -1;
+    snprintf(tmp,sizeof tmp,"%s/.bt-name-XXXXXX",dir);
+    fd=mkstemp(tmp);if(fd<0)return -1;
+    if(fchmod(fd,0600))goto done;
+    while(off<n){ssize_t w=write(fd,name+off,n-off);if(w<0&&errno==EINTR)continue;if(w<=0)goto done;off+=(unsigned)w;}
+    if(fsync(fd))goto done;
+    if(close(fd)){fd=-1;goto done;}fd=-1;
+    if(!rename(tmp,path))rc=0;
+done:
+    if(fd>=0)close(fd);
+    unlink(tmp);return rc;
+}
 int bt_pair_store_forget(const char *dir,const uint8_t peer[6])
 {
     struct bt_pair_bond rows[BT_PAIR_MAX_SAVED];uint8_t selected[6];int n,i,mode,rc=-1;
@@ -251,10 +312,15 @@ int bt_pair_store_forget(const char *dir,const uint8_t peer[6])
     n=load(dir,rows);if(n<=0)goto clear;
     i=find_peer(rows,n,peer);if(i<0)goto clear;
     mode=pref_read(dir,selected);
-    if(mode<0||(mode==1&&find_peer(rows,n,selected)<0))goto clear;
-    if(mode==1&&!memcmp(selected,peer,6)){rc=-2;goto clear;} /* reset selection explicitly first */
+    /* Forgetting a selected phone or repairing a stale selector switches to
+     * automatic mode before publishing removal. Never silently follow links. */
+    if(mode<0||(mode==1&&(find_peer(rows,n,selected)<0||!memcmp(selected,peer,6)))){
+        if(bt_pair_store_set_preference(dir,NULL))goto clear;
+    }
     memmove(rows+i,rows+i+1,(size_t)(n-i-1)*sizeof rows[0]);
     rc=publish(dir,rows,n-1,1);
+    if(!rc)(void)bt_pair_store_set_name(dir,peer,NULL);
 clear:
     store_clear(rows,sizeof rows);return rc;
 }
+

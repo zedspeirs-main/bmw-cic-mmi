@@ -48,6 +48,7 @@ static const AapText kAapTexts[] = {
  {{"Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Forget this phone", "Telefon törlése"}},
  {{"Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Press again to forget", "Törlés megerősítése"}},
  {{"Back", "Back", "Back", "Back", "Back", "Back", "Back", "Vissza"}},
+ {{"Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Unknown phone", "Ismeretlen telefon"}},
  {{"No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "No saved phone", "Nincs mentett telefon"}},
  {{"Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Disconnect first", "Először válaszd le"}},
  {{"Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Phone manager unavailable", "Telefonkezelő nem elérhető"}},
@@ -215,3 +216,4 @@ static const char* tr_stage(const char* s, char* buf, unsigned cap) {
     return buf;
 }
 #endif
+

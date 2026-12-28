@@ -74,6 +74,7 @@ static int send(struct bt_hci_usb *u,const uint8_t *p,size_t n)
         assert(f->approved);memset(key+6,0x34,16);key[22]=8;
         push(f,0x36,ssp,7);push(f,0x18,key,23);push(f,6,auth,3);
     }
+    if(o==0x419){uint8_t b[255]={0,6,5,4,3,2,1};memcpy(b+7,"HONOR Magic6 Pro",16);push(f,7,b,255);}
     if(o==0x413){uint8_t b[]={0,0x21,0,2};push(f,8,b,4);}
     return 0;
 }
@@ -127,10 +128,14 @@ static int decide(void *u,const struct bt_pair_challenge *c)
 static int cancel(void *u){(void)u;return 0;}
 int main(void)
 {
-    struct fake f;struct bt_pair_bond b;uint8_t peer[6];char temp[]="/tmp/cic-pair-XXXXXX",path[128];struct stat st;
+    struct fake f;struct bt_pair_bond b;uint8_t peer[6];char temp[]="/tmp/cic-pair-XXXXXX",path[128],display[BT_PAIR_NAME_SIZE];struct stat st;
     policy();memset(&f,0,sizeof(f));f.usb.send_cmd=send;f.usb.recv_evt=recv;f.usb.recv_acl=recv_acl;f.usb.send_acl=send_acl;
-    assert(!bt_pair_run(&f.usb,"CIC",NULL,30000,decide,cancel,&f,&b)&&b.type==8&&f.sdp_answer==1);
+    assert(!bt_pair_run_named(&f.usb,"CIC",NULL,30000,decide,cancel,&f,&b,display)&&b.type==8&&f.sdp_answer==1);
+    assert(!strcmp(display,"HONOR Magic6 Pro"));
     assert(mkdtemp(temp));assert(!bt_pair_store_new(temp,&b));
+    assert(!bt_pair_store_set_name(temp,b.peer,display));
+    assert(!bt_pair_store_name(temp,b.peer,display)&&!strcmp(display,"HONOR Magic6 Pro"));
+    assert(bt_pair_store_set_name(temp,b.peer,"bad\nname")<0);
     snprintf(path,sizeof(path),"%s/bt_bonds.txt",temp);
     assert(!stat(path,&st)&&(st.st_mode&0777)==0600);
     assert(!bt_pair_store_peer(temp,peer)&&!memcmp(peer,b.peer,6));
@@ -152,7 +157,10 @@ int main(void)
      assert(!bt_pair_store_set_preference(temp,b.peer));
      assert(bt_pair_store_preference(temp,selected)==1&&!memcmp(selected,b.peer,6));
      assert(bt_pair_store_target(temp,selected)==1&&!memcmp(selected,b.peer,6));
-     assert(bt_pair_store_forget(temp,b.peer)==-2&&bt_pair_store_count(temp)==n);
+     assert(!bt_pair_store_forget(temp,b.peer)&&bt_pair_store_count(temp)==n-1);
+     assert(bt_pair_store_name(temp,b.peer,display)<0);
+     assert(bt_pair_store_preference(temp,selected)==0);
+     assert(!bt_pair_store_enroll(temp,&b)&&!bt_pair_store_set_preference(temp,b.peer));
      assert(!bt_pair_store_forget(temp,peers[0])&&bt_pair_store_count(temp)==n-1);
      assert(bt_pair_store_target(temp,selected)==1&&!memcmp(selected,b.peer,6));
      snprintf(pref,sizeof pref,"%s/bt_preferred.txt",temp);
@@ -169,7 +177,8 @@ int main(void)
     }
     assert(!chmod(path,0644)&&bt_pair_store_peer(temp,peer)<0);
     assert(!chmod(path,0600));int fd=open(path,O_WRONLY|O_APPEND);assert(fd>=0&&write(fd,"x",1)==1);close(fd);
-    assert(bt_pair_store_peer(temp,peer)<0);assert(bt_pair_store_enroll(temp,&b)<0);unlink(path);rmdir(temp);
+    assert(bt_pair_store_peer(temp,peer)<0);assert(bt_pair_store_enroll(temp,&b)<0);
+    assert(!bt_pair_store_set_preference(temp,NULL));unlink(path);rmdir(temp);
     bt_pair_clear(&b,sizeof(b));
     puts("numeric comparison policy, fake HCI worker, authenticated private bond store: OK");
     return 0;

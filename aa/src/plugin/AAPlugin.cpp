@@ -1901,6 +1901,7 @@ static unsigned long g_phone_confirm_ms;
 static unsigned char g_phone_confirm_peer[6];
 static int (*g_phone_snapshot)(unsigned char*,unsigned);
 static int (*g_phone_change)(int,const unsigned char*,unsigned);
+static int (*g_phone_name)(const unsigned char*,unsigned,char*,unsigned);
 static int phone_same(const unsigned char* a,const unsigned char* b){
     for(int i=0;i<6;i++)if(a[i]!=b[i])return 0;
     return 1;
@@ -1920,10 +1921,11 @@ static int phone_api(){
     void* h=dlopen(AAP_RADIO_LAUNCH,2);if(!h)return 0;
     g_phone_snapshot=(int(*)(unsigned char*,unsigned))dlsym(h,"cicaa_phone_snapshot_v1");
     g_phone_change=(int(*)(int,const unsigned char*,unsigned))dlsym(h,"cicaa_phone_change_v1");
+    g_phone_name=(int(*)(const unsigned char*,unsigned,char*,unsigned))dlsym(h,"cicaa_phone_name_v1");
     return g_phone_snapshot&&g_phone_change;
 }
 static void phone_render(bmw::PluginApp* app){
-    char label[80],mac[18];
+    char label[80],mac[18],name[AA_PHONE_NAME_SIZE];
     const unsigned char* p=phone_current();
     ui(app,MODEL_PHONE_SELECT,"Use this phone");
     ui(app,MODEL_PHONE_AUTO,"Automatic phone selection");
@@ -1933,7 +1935,15 @@ static void phone_render(bmw::PluginApp* app){
     phone_mac(mac,p);
     unsigned n=put_int(label,0,g_phone_index+1);label[n++]='/';
     n=put_int(label,n,g_phone_data[0]);label[n++]=' ';
-    n=put_str(label,n,mac);
+    name[0]=0;
+    if(g_phone_name&&g_phone_name(p,6,name,sizeof name)==0&&name[0]){
+        name[sizeof name-1]=0;
+        n=put_str(label,n,name);
+    }else{
+        n=put_str(label,n,tr("Unknown phone"));
+    }
+    n=put_str(label,n," (");
+    n=put_str(label,n,mac+12);n=put_str(label,n,")");
     if(g_phone_data[1]&&phone_same(p,g_phone_data+2))n=put_str(label,n," *");
     label[n]=0;ui(app,MODEL_PHONE_NEXT,label);
 }
@@ -1988,7 +1998,7 @@ static bool phone_apply(void* obj,int op){
     g_user_off=1; // keep the radio idle until explicit Connect
     int rc=g_phone_change(op,op==AA_PHONE_AUTO?0:p,op==AA_PHONE_AUTO?0:6);
     phone_refresh(app);
-    ui(app,MODEL_PAIR_STATUS,rc==AA_PHONE_SELECTED?"Set automatic before forgetting":rc==AA_PHONE_BUSY?"Disconnect first":
+    ui(app,MODEL_PAIR_STATUS,rc==AA_PHONE_BUSY?"Disconnect first":
        rc?"Phone change failed":op==AA_PHONE_FORGET?"Phone forgotten":"Saved; press Connect");
     return true;
 }
@@ -2406,3 +2416,4 @@ struct CicPluginAppInfo {
 typedef char descriptor_must_be_20_bytes[sizeof(CicPluginAppInfo) == 20 ? 1 : -1];
 CicPluginAppInfo pluginAppInfo = {{0, 0, 0}, &aap_create, &aap_destroy};
 }
+

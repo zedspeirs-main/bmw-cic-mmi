@@ -97,9 +97,9 @@ static void acl_input(struct pair_sdp *a,const uint8_t *p,size_t n)
         a->used=a->need=0;
     }
 }
-int bt_pair_run(struct bt_hci_usb *usb,const char *name,const char *fw,
+int bt_pair_run_named(struct bt_hci_usb *usb,const char *name,const char *fw,
     unsigned window,int (*decide)(void *,const struct bt_pair_challenge *),
-    int (*cancel)(void *),void *u,struct bt_pair_bond *out)
+    int (*cancel)(void *),void *u,struct bt_pair_bond *out,char display[BT_PAIR_NAME_SIZE])
 {
     struct bt_pairing s;
     struct pair_sdp a;
@@ -108,9 +108,10 @@ int bt_pair_run(struct bt_hci_usb *usb,const char *name,const char *fw,
     int64_t ready_at=-1;
     uint8_t e[257],local[248]={0},mask[8]={0xff,0xff,0xfb,0xff,0x07,0xf8,0xbf,0x1d};
     uint8_t on=1,scan=3,off=0;int64_t now;
-    int rc=-1,started=0,controller=0;size_t n;
+    int rc=-1,started=0,controller=0,name_requested=0;size_t n;
     memset(&s,0,sizeof(s));memset(&a,0,sizeof(a));memset(&ops,0,sizeof(ops));
     if(out)bt_pair_clear(out,sizeof(*out));
+    if(display)display[0]=0;
     if(!usb||!usb->send_cmd||!usb->recv_evt||!usb->send_acl||!usb->recv_acl||!name||!out||!decide||!cancel||
        window<1000||window>120000)return -1;
     n=strlen(name);if(!n||n>31)return -1;
@@ -136,6 +137,13 @@ int bt_pair_run(struct bt_hci_usb *usb,const char *name,const char *fw,
         if(s.phase==BT_PAIR_FAILED)break;
         if(s.phase==BT_PAIR_READY){
             if(ready_at<0)ready_at=now;
+            /* Best effort only, after authentication. No extra wait beyond
+             * the existing SDP window, and never fail enrollment for a name. */
+            if(display&&s.connected&&!name_requested){
+                uint8_t req[10]={0};
+                memcpy(req,s.peer_le,6);req[6]=1;
+                name_requested=send_cmd(usb,0x0419,req,sizeof req)==0?1:-1;
+            }
             /* Give the phone time to open SDP and finish service discovery.
              * The absolute enrollment window still bounds authentication.
              * No second candidate is accepted in READY. */
@@ -156,6 +164,18 @@ int bt_pair_run(struct bt_hci_usb *usb,const char *name,const char *fw,
         now=clock_ms();
         if(nread<0||now<0||cancel(u))break;
         if(nread>0){
+            if(display&&name_requested==1&&s.phase==BT_PAIR_READY&&
+                nread==257&&e[0]==0x07&&e[1]==255&&e[2]==0&&
+                !memcmp(e+3,s.peer_le,6)){
+                unsigned i;
+                /* Conservative printable ASCII, no injected controls.
+                 * Unknown/unsupported names remain an explicit fallback. */
+                for(i=0;i<BT_PAIR_NAME_SIZE-1&&e[9+i];i++){
+                    if(e[9+i]<32||e[9+i]>126){i=0;break;}
+                    display[i]=(char)e[9+i];
+                }
+                display[i]=0;name_requested=2;
+            }
             /* The pairing state machine deliberately ignores READY events.
              * Accept disconnect only for the already authenticated handle. */
             if(s.phase==BT_PAIR_READY&&nread==6&&e[0]==5&&e[1]==4&&e[2]==0&&
@@ -189,6 +209,13 @@ done:
         (void)send_cmd(usb,0x0c03,NULL,0);
     }
     bt_pair_clear(&s,sizeof(s));bt_pair_clear(e,sizeof(e));
-    if(rc)bt_pair_clear(out,sizeof(*out));
+    if(rc){bt_pair_clear(out,sizeof(*out));if(display)display[0]=0;}
     return rc;
+}
+
+int bt_pair_run(struct bt_hci_usb *usb,const char *name,const char *fw,
+    unsigned window,int (*decide)(void *,const struct bt_pair_challenge *),
+    int (*cancel)(void *),void *u,struct bt_pair_bond *out)
+{
+    return bt_pair_run_named(usb,name,fw,window,decide,cancel,u,out,NULL);
 }

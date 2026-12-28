@@ -4,6 +4,7 @@
  * followed by eight MACs. Never returns link keys. */
 #define AA_PHONE_MAX 8
 #define AA_PHONE_SIZE 56
+#define AA_PHONE_NAME_SIZE 33
 #define AA_PHONE_SELECT 1
 #define AA_PHONE_AUTO 2
 #define AA_PHONE_FORGET 3
@@ -17,3 +18,4 @@
 #define AA_PHONE_PROVIDER AAP_DIR "/radio/cic_radio_provider31"
 #define AA_PHONE_SUPERVISOR AAP_DIR "/radio/cic_radio_supervisor31"
 #endif
+

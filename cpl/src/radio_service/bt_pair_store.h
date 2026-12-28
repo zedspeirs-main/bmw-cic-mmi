@@ -16,5 +16,8 @@ int bt_pair_store_parse_peer(const char *,uint8_t peer[6]);
 int bt_pair_store_preference(const char *,uint8_t peer[6]); /* 0 auto, 1 selected, -1 bad */
 int bt_pair_store_target(const char *,uint8_t peer[6]); /* same, but auto yields first saved */
 int bt_pair_store_set_preference(const char *,const uint8_t peer[6]); /* NULL = auto */
-int bt_pair_store_forget(const char *,const uint8_t peer[6]); /* -2 selected; reset first */
+int bt_pair_store_forget(const char *,const uint8_t peer[6]); /* selected/stale metadata cleared automatically */
+int bt_pair_store_name(const char *,const uint8_t peer[6],char name[BT_PAIR_NAME_SIZE]);
+int bt_pair_store_set_name(const char *,const uint8_t peer[6],const char *name);
 #endif
+

@@ -23,7 +23,9 @@ int main(void)
     assert(!manage(4,list));assert(dup2(save,1)==1);close(save);
     n=(int)read(p[0],out,sizeof out-1);assert(n>0);out[n]=0;close(p[0]);
     assert(!strcmp(out,"MODE=SELECTED\nCOUNT=2\nPHONE=02:02:03:04:05:06\nPHONE=01:02:03:04:05:06 SELECTED\n"));
-    assert(manage(5,forget)!=0&&bt_pair_store_count(dir)==2);
+    assert(!manage(5,forget)&&bt_pair_store_count(dir)==1);
+    assert(bt_pair_store_target(dir,peer)==0&&!memcmp(peer,b.peer,6));
+    assert(!bt_pair_store_enroll(dir,&a));
     assert(!manage(4,automatic));
     held=radio_lock_open_range(lock,0,2);assert(held>=0);
     pid=fork();assert(pid>=0);
@@ -37,3 +39,4 @@ int main(void)
     puts("Phone management: exact list, persistent selection, removal, active lock and last phone PASS");
     return 0;
 }
+

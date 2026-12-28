@@ -115,7 +115,6 @@ static int manage(int argc,char **argv)
         if(bt_pair_store_set_preference(dir,peer))goto done;
     }else{
         int result=bt_pair_store_forget(dir,peer);
-        if(result==-2)radio_diag(2,"Selected phone: choose --auto or another phone before removal.\n");
         if(result)goto done;
     }
     rc=0;
@@ -127,7 +126,7 @@ done:
 int main(int argc,char **argv)
 {
     struct cp_rtl_qnx *usb=NULL;struct rtl_usb *wifi=NULL;struct bt_hci_usb *bt=NULL;
-    struct approval approval={0};struct bt_pair_bond bond;
+    struct approval approval={0};struct bt_pair_bond bond;char display[BT_PAIR_NAME_SIZE]={0};
     struct sigaction action;int lock=-1,rc=1;int64_t now;
     struct stat s;
     memset(&action,0,sizeof(action));memset(&bond,0,sizeof(bond));
@@ -158,8 +157,9 @@ int main(int argc,char **argv)
     usb=cp_rtl_qnx_open(now+10000,usb_cancel,&wifi,&bt);
     if(!usb||!bt||cancelled(NULL))goto done;
     if(!ui_mode&&radio_diag(2,"Open Bluetooth settings on the intended phone and select %s. Pairing window: 60 seconds.\n",argv[4]))goto done;
-    if(bt_pair_run(bt,argv[4],argv[2],60000,decide,cancelled,&approval,&bond)||cancelled(NULL))goto done;
+    if(bt_pair_run_named(bt,argv[4],argv[2],60000,decide,cancelled,&approval,&bond,display)||cancelled(NULL))goto done;
     if(bt_pair_store_enroll(argv[3],&bond))goto done;
+    if(display[0])(void)bt_pair_store_set_name(argv[3],bond.peer,display);
     if(!ui_mode)radio_diag(1,"Enrolled Bluetooth peer %02X:%02X:%02X:%02X:%02X:%02X\n",
         bond.peer[0],bond.peer[1],bond.peer[2],bond.peer[3],bond.peer[4],bond.peer[5]);
     rc=0;
@@ -171,3 +171,4 @@ done:
     if(rc)radio_diag(2,"Pairing not enrolled.\n");
     return rc;
 }
+
