@@ -1,8 +1,8 @@
 # BMWS Retrofit CIC – interactive installer (development preview)
 
 **Source only: not a USB release.** The field-tested AA 0.2.16 RC1 and its
-existing installer are unchanged. The renderer is not yet compiled or
-validated on QNX 6.3.2 SH4. Do not copy this branch to a vehicle.
+existing installer are unchanged. The passive renderer has compiled as SH4 ELF via CI; real QNX 6.3.2
+validation and the interactive menu SDK build remain pending. Do not copy this branch to a vehicle.
 
 The renderer is adapted from [wdijahah/bmw-cic-mmi](https://github.com/wdijahah/bmw-cic-mmi/tree/0c9c3b160d7c8b5ddc32083ad2b8d2b08844048f/com/instmenu)
 (commit `0c9c3b160d7c8b5ddc32083ad2b8d2b08844048f`). Required notices and
@@ -106,10 +106,10 @@ flash writes are enabled in the developer preview.
 
 ## Read-only USB preview orchestration
 
-`launch-passive.sh` now connects the renderer to the exact RC1 preflight.
+`launch-passive.sh` connects the renderer to the exact RC1 preflight.
 It stages the renderer into flat `/tmp` using cmp verification and waits
-for DISPLAY_READY before CHECK. Only CHECK is reachable; this path never
-runs INSTALL or requests a CIC restart. The renderer publishes a separate
+for DISPLAY_READY before CHECK. Only CHECK is reachable from the read-only
+USB package; it never runs INSTALL or requests a CIC restart. The renderer publishes a separate
 receipt only after returning the screen to the HMI and successfully
 unregistering/disconnecting. A successful preflight is not a successful
 preview until the receipt confirms SUCCESS. Error and incomplete display
@@ -147,3 +147,31 @@ sh -n preview-wrapper.sh
 
 No preview ZIP is provided by the normal CI build; target library evidence
 and real QNX graphics validation remain required.
+
+## Transaction integration (developer source, not a released USB stick)
+
+The RC1 is specifically an HMI-only 0.2.15/0.2.16 update; it is not a
+fresh installation from stock. The dispatcher now supports updating and
+normal rollback via the original RC1 payload (no duplicated flash logic).
+A developer-only transaction launcher accepts an explicit action and a
+separate package marker. No released packager creates that marker and the
+read-only package vetoes either write action. Before invoking either write
+operation the dispatcher checks compatibility and a live renderer readiness
+receipt. This normal rollback is not a stale-stage rescue path.
+
+During the foreground transaction the graphics process may exit or fail;
+the transaction is not terminated on display loss. Successful transactions
+must include the actual backup, operation-specific result, flash-read-only
+and restart-ready markers (or a verified no-change result). The launcher
+records the transaction outcome independently of the display result.
+`REBOOT_ELIGIBLE=YES` is recorded only when the transaction changed the
+payload and display restoration and terminal success have been confirmed.
+No reboot command is executed here. The normal CI build remains a preview.
+
+The passive renderer now attaches only vfb[0], the displayable's own color
+back buffer; vfb[1] and vfb[2] are alpha/UID, not additional color buffers.
+This follows the upstream interactive menu's documented correction. The
+surface info ABI offsets are checked at SH4 compile time. The graphics
+mock includes misleading alpha/UID values, alternating back buffers and
+failure to attach the second buffer. Neither host mocks nor ELF checks
+prove the target display API or OEM-warning priority.

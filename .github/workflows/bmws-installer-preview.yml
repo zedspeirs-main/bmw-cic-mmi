@@ -31,7 +31,7 @@ jobs:
           /tmp/bmws-progress-line
           cc -std=gnu99 -Wall -Wextra -Werror test_splash.c -o /tmp/bmws-test-splash
           d=$(mktemp -d)
-          (cd "$d" && /tmp/bmws-test-splash && /tmp/bmws-test-splash show-fail && /tmp/bmws-test-splash update-fail && /tmp/bmws-test-splash draw-fail && /tmp/bmws-test-splash restore-fail)
+          (cd "$d" && /tmp/bmws-test-splash && /tmp/bmws-test-splash show-fail && /tmp/bmws-test-splash update-fail && /tmp/bmws-test-splash draw-fail && /tmp/bmws-test-splash restore-fail && /tmp/bmws-test-splash second-buffer-fail)
           rmdir "$d"
           sh -n dispatch.sh
           sh -n launch-preview.sh

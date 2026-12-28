@@ -26,8 +26,16 @@ typedef struct { unsigned nlayers, main_layer_index; unsigned short xres, yres; 
                  int refresh; long reserved[6]; } gf_display_info_t;
 typedef struct { gf_sid_t sid; int w, h; unsigned format, stride; unsigned char *vaddr;
                  unsigned long long paddr; int ncolors; void *colors; unsigned flags;
-                 long reserved[6]; } gf_surface_info_t;
+                 long reserved[6]; unsigned spare[16]; } gf_surface_info_t;
 #pragma pack()
+
+/* The offsets are cross-checked against cpl/src/cic/lmgr_gf_api.h. */
+#if defined(__sh__)
+typedef char gf_info_stride_check[offsetof(gf_surface_info_t,stride)==16 ? 1 : -1];
+typedef char gf_info_vaddr_check[offsetof(gf_surface_info_t,vaddr)==20 ? 1 : -1];
+typedef char gf_info_paddr_check[offsetof(gf_surface_info_t,paddr)==24 ? 1 : -1];
+typedef char gf_info_flags_check[offsetof(gf_surface_info_t,flags)==40 ? 1 : -1];
+#endif
 
 #define GF_ERR_OK 0
 #define GF_DEVICE_INDEX(n) ((const char *)(n))
@@ -35,7 +43,7 @@ extern int gf_dev_attach(gf_dev_t *, const char *, gf_dev_info_t *);
 extern int gf_display_attach(gf_display_t *, gf_dev_t, unsigned, gf_display_info_t *);
 extern int gf_surface_attach_by_sid(gf_surface_t *, gf_dev_t, gf_sid_t);
 extern void gf_surface_free(gf_surface_t);
-extern gf_surface_info_t *gf_surface_get_info(gf_surface_t, gf_surface_info_t *);
+extern void gf_surface_get_info(gf_surface_t, gf_surface_info_t *);
 extern int gf_context_create(gf_context_t *);
 extern int gf_context_set_surface(gf_context_t, gf_surface_t);
 extern gf_color_t gf_context_set_fgcolor(gf_context_t, gf_color_t);
@@ -103,26 +111,27 @@ static gf_surface_t g_sf[MAXB];
 static gf_context_t g_cx[MAXB];
 static int g_sid[MAXB], g_w[MAXB], g_h[MAXB], g_n;
 
-static void collect(gf_dev_t dev, const int vfb[3], int w, int h, FILE *log) {
-    for (int k = 0; k < 3 && g_n < MAXB; k++) {
-        int sid = vfb[k], dup = 0;
-        if (sid < 0) continue;
-        for (int i = 0; i < g_n; i++) if (g_sid[i] == sid) dup = 1;
-        if (dup) continue;
-        gf_surface_t sf = 0;
-        int rc = gf_surface_attach_by_sid(&sf, dev, (gf_sid_t)sid);
-        if (rc != GF_ERR_OK) { if (log) fprintf(log, "attach sid %d (word %d) -> %d\n", sid, k, rc); continue; }
-        gf_surface_info_t si; memset(&si, 0, sizeof si);
-        gf_surface_get_info(sf, &si);
-        if (log) fprintf(log, "attach sid %d (word %d): %dx%d fmt=%x stride=%u\n", sid, k, si.w, si.h, si.format, si.stride);
-        /* skip something that is clearly not a full-screen buffer */
-        if (si.w != w || si.h != h) { gf_surface_free(sf); continue; }
-        gf_context_t cx;
-        if (gf_context_create(&cx) != GF_ERR_OK) { gf_surface_free(sf); continue; }
-        if (gf_context_set_surface(cx, sf) != GF_ERR_OK) { gf_surface_free(sf); continue; }
-        g_sf[g_n] = sf; g_cx[g_n] = cx; g_sid[g_n] = sid; g_w[g_n] = si.w; g_h[g_n] = si.h; g_n++;
-        if (log) { fprintf(log, "  buffer %d = sid %d\n", g_n - 1, sid);  }
-    }
+/* The layer manager returns {back buffer sid, alpha sid, uid}.
+ * Only word 0 belongs to this displayable's color buffers. See instmenu.c:
+ * interpreting a UID as a SID can attach an unrelated HmiMain surface.
+ * Fail closed on unknown/unusable back buffers rather than drawing elsewhere. */
+static int collect(gf_dev_t dev, const int vfb[3], int w, int h, FILE *log) {
+    int sid=vfb[0];
+    if (sid<0) return 0;
+    for (int i=0;i<g_n;i++) if (g_sid[i]==sid) return 1;
+    if (g_n>=MAXB) return 0;
+    gf_surface_t sf=0;
+    int rc=gf_surface_attach_by_sid(&sf,dev,(gf_sid_t)sid);
+    if (rc!=GF_ERR_OK) { if(log) fprintf(log,"attach back buffer %d -> %d\n",sid,rc); return 0; }
+    gf_surface_info_t si; memset(&si,0,sizeof si);
+    gf_surface_get_info(sf,&si);
+    if(log) fprintf(log,"back buffer %d: %dx%d fmt=%x stride=%u\n",sid,si.w,si.h,si.format,si.stride);
+    if(si.w!=w || si.h!=h) { gf_surface_free(sf); return 0; }
+    gf_context_t cx;
+    if(gf_context_create(&cx)!=GF_ERR_OK) { gf_surface_free(sf); return 0; }
+    if(gf_context_set_surface(cx,sf)!=GF_ERR_OK) { gf_surface_free(sf); return 0; }
+    g_sf[g_n]=sf; g_cx[g_n]=cx; g_sid[g_n]=sid; g_w[g_n]=si.w; g_h[g_n]=si.h; g_n++;
+    return 1;
 }
 
 static int draw_error;
@@ -223,13 +232,10 @@ int main(int argc, char **argv) {
     if ((rc = lmgrRegisterDisplayable(cid, w, h, 0)) != 0) { L("lmgrRegisterDisplayable(%d) %d\n", cid, rc); lmgrComponentDisconnect(); return 1; }
     rc = lmgrGetVfb(cid, vfb);
     L("cid %d registered, GetVfb %d uid=%d sid=%d alpha=%d\n", cid, rc, vfb[0], vfb[1], vfb[2]);
-    /* Car v4: the first frame draws fine, every update shows striped garbage: the
-       displayable is double buffered and UpdateVfb flips to a buffer we never painted.
-       So keep every surface GetVfb names (asked again after each update), and paint
-       all of them before each UpdateVfb. */
+    /* Each UpdateVfb may flip to a different back buffer. Query again and
+       paint only verified color buffers returned as vfb[0]. */
     if (rc != 0) { L("GetVfb failed\n"); lmgrUnregisterDisplayable(cid); lmgrComponentDisconnect(); return 1; }
-    collect(dev, vfb, w, h, log);
-    if (!g_n) { L("no usable surface\n"); lmgrUnregisterDisplayable(cid); lmgrComponentDisconnect(); return 1; }
+    if (!collect(dev, vfb, w, h, log) || !g_n) { L("no usable surface\n"); lmgrUnregisterDisplayable(cid); lmgrComponentDisconnect(); return 1; }
     w = g_w[0]; h = g_h[0];
 
     struct bmws_progress p;
@@ -254,7 +260,7 @@ int main(int argc, char **argv) {
             if (lmgrUpdateVfb(cid)!=0) break;
             int nb=g_n;
             if (lmgrGetVfb(cid,vfb)!=0) break;
-            collect(dev,vfb,w,h,log);
+            if (!collect(dev,vfb,w,h,log)) break;
             if (g_n!=nb && (!paint_all(w,h,p.pct,p.kind==BMWS_ERROR,p.text) || lmgrUpdateVfb(cid)!=0)) break;
             if (!shown) {
                 int cids[1]={cid};

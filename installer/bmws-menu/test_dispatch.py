@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import time
@@ -7,7 +8,7 @@ from pathlib import Path
 DISPATCH = Path(__file__).with_name("dispatch.sh")
 
 class DispatchTests(unittest.TestCase):
-    def run_case(self, action, check, install="", check_rc=0, install_rc=0):
+    def run_case(self, action, check, install="", check_rc=0, install_rc=0, ready=True):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             pkg = root / "CICMMI216"
@@ -17,11 +18,13 @@ class DispatchTests(unittest.TestCase):
 printf '%s\n' "$1" >> "$2/calls"
 case "$1" in
 CHECK) printf '%s\n' '{check}'; exit {check_rc};;
-INSTALL) printf '%s\n' '{install}'; exit {install_rc};;
+INSTALL|ROLLBACK) printf '%s\n' '{install}'; exit {install_rc};;
 esac
 """)
             progress = root / "progress"
-            p = subprocess.run(["sh", str(DISPATCH), action, d, str(progress), "sh"])
+            ready_file = root / "ready"
+            if ready: ready_file.write_text("DISPLAY_READY=YES\n")
+            p = subprocess.run(["sh", str(DISPATCH), action, d, str(progress), "sh", str(ready_file), str(os.getpid())])
             calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
             return p.returncode, progress.read_text() if progress.exists() else "", calls
 
@@ -31,12 +34,12 @@ esac
         self.assertTrue(progress.startswith("100 "))
 
     def test_success(self):
-        rc, progress, calls = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", "FLASH_READONLY=PASS\nINSTALL_RESULT=PASS\nCIC_RESTART_READY\nALPHA_EXIT=0")
+        rc, progress, calls = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", "BACKUP=PASS\nFLASH_READONLY=PASS\nINSTALL_RESULT=PASS\nCIC_RESTART_READY\nALPHA_EXIT=0")
         self.assertEqual((rc, calls), (0, ["CHECK", "INSTALL"]))
         self.assertTrue(progress.startswith("100 "))
 
     def test_no_change(self):
-        rc, progress, _ = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", "INSTALL_RESULT=PASS\nNO_CHANGE=YES\nALPHA_EXIT=0")
+        rc, progress, _ = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", "BACKUP=PASS\nINSTALL_RESULT=PASS\nNO_CHANGE=YES\nALPHA_EXIT=0")
         self.assertEqual(rc, 0)
         self.assertIn("Mar telepitve", progress)
 
@@ -58,7 +61,7 @@ esac
         self.assertTrue(progress.startswith("ERR "))
 
     def test_conflicting_success_and_error(self):
-        rc, progress, _ = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", "INSTALL_RESULT=PASS\nNO_CHANGE=YES\nERROR=EXAMPLE\nALPHA_EXIT=0")
+        rc, progress, _ = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", "BACKUP=PASS\nINSTALL_RESULT=PASS\nNO_CHANGE=YES\nERROR=EXAMPLE\nALPHA_EXIT=0")
         self.assertNotEqual(rc, 0)
         self.assertTrue(progress.startswith("ERR "))
 
@@ -78,7 +81,9 @@ INSTALL)
 esac
 """)
             progress=root/"progress"
-            child=subprocess.Popen(["sh",str(DISPATCH),"aa",d,str(progress),"sh"])
+            ready=root/"ready"
+            ready.write_text("DISPLAY_READY=YES\n")
+            child=subprocess.Popen(["sh",str(DISPATCH),"aa",d,str(progress),"sh",str(ready),str(os.getpid())])
             seen=set()
             deadline=time.monotonic()+12
             try:
@@ -95,6 +100,26 @@ esac
                 if child.poll() is None:
                     child.terminate()
                     child.wait(timeout=5)
+
+    def test_no_display_no_transaction(self):
+        rc, progress, calls = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", ready=False)
+        self.assertEqual((rc, calls), (1, ["CHECK"]))
+        self.assertIn("Kijelzo nem elerheto", progress)
+
+    def test_missing_backup_proof(self):
+        rc, progress, calls = self.run_case("aa", "PREFLIGHT=PASS\nALPHA_EXIT=0", "INSTALL_RESULT=PASS\nNO_CHANGE=YES\nALPHA_EXIT=0")
+        self.assertEqual((rc, calls), (1, ["CHECK", "INSTALL"]))
+        self.assertTrue(progress.startswith("ERR "))
+
+    def test_rollback(self):
+        rc, progress, calls = self.run_case("rollback", "PREFLIGHT=PASS\nALPHA_EXIT=0", "BACKUP=PASS\nFLASH_READONLY=PASS\nROLLBACK_RESULT=PASS\nCIC_RESTART_READY\nALPHA_EXIT=0")
+        self.assertEqual((rc, calls), (0, ["CHECK", "ROLLBACK"]))
+        self.assertTrue(progress.startswith("100 "))
+
+    def test_rollback_not_install(self):
+        rc, progress, calls = self.run_case("rollback", "PREFLIGHT=PASS\nALPHA_EXIT=0", "BACKUP=PASS\nFLASH_READONLY=PASS\nINSTALL_RESULT=PASS\nCIC_RESTART_READY\nALPHA_EXIT=0")
+        self.assertEqual((rc, calls), (1, ["CHECK", "ROLLBACK"]))
+        self.assertTrue(progress.startswith("ERR "))
 
     def test_cancel(self):
         self.assertEqual(self.run_case("cancel", ""), (0, "", []))

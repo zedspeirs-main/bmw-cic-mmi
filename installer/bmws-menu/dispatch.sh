@@ -1,11 +1,13 @@
 #!/bin/sh
 # Stage adapter for the exact RC1 0.2.16 payload. No automatic reboot here.
-# Usage: dispatch.sh {check|aa|cancel} USB PROGRESS SHELL
-[ "$#" = 4 ] || exit 2
+# Usage: dispatch.sh {check|aa|rollback|cancel} USB PROGRESS SHELL [DISPLAY_READY_FILE RENDERER_PID]
+[ "$#" = 4 ] || [ "$#" = 6 ] || exit 2
 action=$1
 usb=$2
 progress=$3
 shell=$4
+ready=${5:-}
+renderer=${6:-}
 payload="$usb/CICMMI216/alpha.sh"
 log="$usb/BMWSINSTALL.TXT"
 phase="$usb/BMWSSTAGE.TXT"
@@ -33,7 +35,7 @@ observe_install() {
 stage() {
     : > "$phase" || return 1
     watcher=
-    if [ "$1" = INSTALL ]; then
+    if [ "$1" = INSTALL ] || [ "$1" = ROLLBACK ]; then
         observe_install &
         watcher=$!
     fi
@@ -51,7 +53,7 @@ stage() {
 }
 case "$action" in
     cancel) exit 0 ;;
-    check|aa) ;;
+    check|aa|rollback) ;;
     *) emit 'ERR Ismeretlen muvelet'; exit 2 ;;
 esac
 [ -d "$usb" ] && [ -f "$payload" ] && [ ! -L "$payload" ] || { emit 'ERR Hianyzo telepito'; exit 1; }
@@ -64,15 +66,31 @@ if [ "$action" = check ]; then
     emit '100 Ellenorzes sikeres'
     exit $?
 fi
-# Until validated on the target, the launcher must not pass aa automatically.
-emit '50 Mentes es frissites' || exit 1
-stage INSTALL && marker 'INSTALL_RESULT=PASS' || fail 'Frissites sikertelen'
+# A write operation is never launched unless the renderer confirmed readiness
+# after CHECK. The read-only USB wrapper has no route to this branch.
+case "$renderer" in ''|0|*[!0-9]*) fail 'Kijelzo nem elerheto' ;; esac
+kill -0 "$renderer" 2>/dev/null &&
+    [ -n "$ready" ] && [ -f "$ready" ] && [ ! -L "$ready" ] &&
+    grep -x 'DISPLAY_READY=YES' "$ready" >/dev/null 2>&1 ||
+    fail 'Kijelzo nem elerheto'
+case "$action" in
+    aa) mode=INSTALL; label='Mentes es frissites'; done_result=INSTALLED ;;
+    rollback) mode=ROLLBACK; label='Mentes es visszaallitas'; done_result=ROLLED_BACK ;;
+esac
+emit "50 $label" || exit 1
+# Foreground transaction remains independent of the renderer's lifetime.
+# Never abort the child just because progress can no longer be displayed.
+stage "$mode" && marker "${mode}_RESULT=PASS" &&
+    marker 'BACKUP=PASS' || fail 'Muvelet sikertelen'
 if marker 'NO_CHANGE=YES'; then
-    printf 'UI_RESULT=NO_CHANGE\n' >> "$log" || fail 'Naplo nem irhato'
-    emit '100 Mar telepitve'
+    # In a no-op transaction the original payload never opens the flash.
+    ! marker 'CIC_RESTART_READY' || fail 'Ellentmondo allapot'
+    printf 'UI_RESULT=NO_CHANGE\nRESTART_REQUIRED=NO\n' >> "$log" || fail 'Naplo nem irhato'
+    if [ "$mode" = INSTALL ]; then emit '100 Mar telepitve'; else emit '100 Mar visszaallitva'; fi
     exit $?
 fi
 marker 'FLASH_READONLY=PASS' && marker 'CIC_RESTART_READY' || fail 'Flash vagy ujrainditas hiba'
-emit '90 Flash visszazarva' || exit 1
-printf 'UI_RESULT=INSTALLED\nRESTART_REQUIRED=YES\n' >> "$log" || fail 'Naplo nem irhato'
+# Write the transaction receipt before drawing the terminal frame. A failed
+# display write must not erase the fact that the payload committed.
+printf 'UI_RESULT=%s\nRESTART_REQUIRED=YES\n' "$done_result" >> "$log" || fail 'Naplo nem irhato'
 emit '100 Kesz - CIC ujrainditas szukseges'

@@ -8,7 +8,7 @@
 #define LOGF "test-display.txt"
 #include "splash.c"
 #undef main
-static int fail_show, fail_update, fail_draw, fail_restore, drawn, opened, restored, registered, freed, tick;
+static int fail_show, fail_update, fail_draw, fail_restore, fail_second, flips, attached, drawn, opened, restored, registered, freed, tick;
 static gf_color_t color;
 static void record(const char *line) {
     FILE *f=fopen(PROGRESS,"w"); assert(f);
@@ -27,9 +27,9 @@ int nanosleep(const struct timespec *a,struct timespec *b) {
 }
 int gf_dev_attach(gf_dev_t *d,const char *name,gf_dev_info_t *i) {(void)name;(void)i;*d=(gf_dev_t)1;return 0;}
 int gf_display_attach(gf_display_t *d,gf_dev_t dev,unsigned n,gf_display_info_t *i) {(void)dev;(void)n;*d=(gf_display_t)1;i->xres=800;i->yres=480;return 0;}
-int gf_surface_attach_by_sid(gf_surface_t *s,gf_dev_t d,gf_sid_t id) {(void)d;*s=(gf_surface_t)(unsigned long)(id+1);return 0;}
+int gf_surface_attach_by_sid(gf_surface_t *s,gf_dev_t d,gf_sid_t id) {(void)d;assert(id==1||id==2);++attached; if(fail_second && id==2) return 1; *s=(gf_surface_t)(unsigned long)(id+1);return 0;}
 void gf_surface_free(gf_surface_t s) {(void)s;++freed;}
-gf_surface_info_t *gf_surface_get_info(gf_surface_t s,gf_surface_info_t *i) {(void)s;i->w=800;i->h=480;return i;}
+void gf_surface_get_info(gf_surface_t s,gf_surface_info_t *i) {(void)s;i->w=800;i->h=480;}
 int gf_context_create(gf_context_t *c) {*c=(gf_context_t)1;return 0;}
 int gf_context_set_surface(gf_context_t c,gf_surface_t s) {(void)c;(void)s;return 0;}
 gf_color_t gf_context_set_fgcolor(gf_context_t c,gf_color_t next) {(void)c;gf_color_t old=color;color=next;return old;}
@@ -41,17 +41,19 @@ int lmgrComponentConnect(void) {return 0;}
 int lmgrComponentDisconnect(void) {return 0;}
 int lmgrRegisterDisplayable(int cid,int w,int h,int flags) {assert(cid==300&&w==800&&h==480&&flags==0);++registered;return 0;}
 int lmgrUnregisterDisplayable(int cid) {assert(cid==300);--registered;return 0;}
-int lmgrGetVfb(int cid,int out[3]) {(void)cid;out[0]=1;out[1]=-1;out[2]=-1;return 0;}
-int lmgrUpdateVfb(int cid) {(void)cid;return fail_update;}
+int lmgrGetVfb(int cid,int out[3]) {(void)cid;out[0]=1+(flips%2);out[1]=100;out[2]=101;return 0;}
+int lmgrUpdateVfb(int cid) {(void)cid;if(!fail_update)++flips;return fail_update;}
 int lmgrShowDisplayables(int *cids,int n,int display) {assert(n==1&&display==0);if(cids[0]==300){++opened;return fail_show;}assert(cids[0]==256);++restored;return fail_restore;}
 int main(int argc,char **argv) {
-    if (argc>1) {fail_show=!strcmp(argv[1],"show-fail");fail_update=!strcmp(argv[1],"update-fail");fail_draw=!strcmp(argv[1],"draw-fail");fail_restore=!strcmp(argv[1],"restore-fail");}
+    if (argc>1) {fail_show=!strcmp(argv[1],"show-fail");fail_update=!strcmp(argv[1],"update-fail");fail_draw=!strcmp(argv[1],"draw-fail");fail_restore=!strcmp(argv[1],"restore-fail");fail_second=!strcmp(argv[1],"second-buffer-fail");}
     record("0 Inditas\n");
     int rc=splash_main(1,argv);
-    assert(drawn>0&&registered==0&&freed==1);
+    assert(drawn>0&&registered==0);
+    assert(freed==(fail_update||fail_draw||fail_second ? 1:2));
+    assert(attached==(fail_update||fail_draw ? 1:2));
     assert(access(READY,F_OK)!=0);
     if(fail_show) {assert(rc!=0&&opened==1&&restored==1);}
-    else if(fail_update||fail_draw) {assert(rc!=0&&opened==0&&restored==0);}
+    else if(fail_update||fail_draw||fail_second) {assert(rc!=0&&opened==0&&restored==0);}
     else if(fail_restore) {assert(rc!=0&&opened==1&&restored==1);}
     else {assert(rc==0&&opened==1&&restored==1);}
     if (fail_restore) assert(access(RECEIPT,F_OK)!=0);
@@ -59,7 +61,7 @@ int main(int argc,char **argv) {
         FILE *f=fopen(RECEIPT,"r");char receipt[128];assert(f);
         assert(fgets(receipt,sizeof receipt,f)&&!strcmp(receipt,"DISPLAY_RESTORED=YES\n"));
         assert(fgets(receipt,sizeof receipt,f));
-        if (fail_draw||fail_show||fail_update) assert(!strcmp(receipt,"DISPLAY_TERMINAL=INCOMPLETE\n"));
+        if (fail_draw||fail_show||fail_update||fail_second) assert(!strcmp(receipt,"DISPLAY_TERMINAL=INCOMPLETE\n"));
         else assert(!strcmp(receipt,"DISPLAY_TERMINAL=SUCCESS\n"));
         fclose(f);unlink(RECEIPT);
     }
