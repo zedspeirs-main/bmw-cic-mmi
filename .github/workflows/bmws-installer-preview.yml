@@ -22,6 +22,9 @@ jobs:
       - name: Host regression checks
         working-directory: installer/bmws-menu
         run: |
+          python3 test_run_probe.py -v
+          sh -n run-probe.sh
+          sh -n probe-wrapper.sh
           python3 test_menu_handoff.py -v
           cc -std=c99 test_menu_selection.c -o /tmp/bmws-menu-selection
           /tmp/bmws-menu-selection
@@ -54,4 +57,11 @@ jobs:
         with:
           name: BMWS-menu-ABI-PROBE-NOT-FOR-DEPLOYMENT
           path: out/bmws-menu-candidate/
+          if-no-files-found: error
+      - name: Package one-shot read-only CIC ABI probe
+        run: python3 installer/bmws-menu/package_probe.py --candidate out/bmws-menu-candidate --out out/BMWS-CIC-MENU-ABI-PROBE.zip --commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BMWS-CIC-MENU-ABI-PROBE
+          path: out/BMWS-CIC-MENU-ABI-PROBE.zip
           if-no-files-found: error

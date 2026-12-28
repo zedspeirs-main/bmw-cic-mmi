@@ -231,3 +231,22 @@ are candidate values, not verified SH7785 runtime facts.
 The SDK-free variant also omits priority escalation until its ABI is verified.
 No SDK headers or target libraries are distributed. The ELF import audit
 only validates names; it does not demonstrate that the target exports them.
+
+### Field ABI probe stick
+
+CI now builds `BMWS-CIC-MENU-ABI-PROBE.zip` from the exact full-menu link
+candidate and its matching report. Unpack onto an empty FAT32 drive, insert
+into the glovebox USB port with the CIC powered on and the vehicle stopped,
+wait at least 30 seconds, then retrieve CICBOOT.TXT and BMWSABI.TXT. It does
+not install anything, reboot, access HmiMain or claim display ownership.
+The launcher stages the executable in flat /tmp, bounds execution time,
+preserves existing session guards, and reports a pass only when the process
+returns zero and all five explicit probe markers are present. LD_BIND_NOW
+is requested, but support on the target is unverified. The native logger
+writes directly to the file descriptor, since the SDK-free CRT uses _exit.
+
+Expected markers: DIRENT=PASS, MAPDEBUG=PASS, MAPINFO_MARKER=PASS,
+PROCFS_SELF_PROBE=PASS, MENU_DISABLED_UNVERIFIED_ABI, NATIVE_EXIT=0,
+PROBE_RESULT=PASS, PROBE_EXIT=0 and WRAPPER_EXIT=0. A pass validates only
+the exercised self-procfs operations, not HMI writes, graphics, or actual
+target library export closure. No production installer is changed.
