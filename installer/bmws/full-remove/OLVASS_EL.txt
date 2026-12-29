@@ -1,0 +1,36 @@
+BMWS Retrofit CIC - FULL REMOVE R1
+==================================
+Android Auto + Apple CarPlay teljes aktiv eltavolitasa a CIC HIGH-rol.
+Kizarolag a sajat AAP/CPL plugin es a /mnt/hbdebug/aap, cpl adatok.
+Nem gyari firmware, FSC, kodolas vagy CFW/R00 eltavolito.
+
+1. Ures FAT32 pendrive gyokerebe bontsd ki a ZIP-et. MMIMODE.TXT=REMOVE.
+2. Allo auto, stabil tapellatas. Telefon, wireless adapter kihuzva.
+   CIC teljesen betoltve. Ne hasznald a vetitesi menuket.
+3. Pendrive a kesztyutarto USB-be. Az elso fazis privat HDD-mentest keszit,
+   eltavolitja a ket aktiv flash plugint, visszazarja a flash-t, rebootol.
+   Hagyd a pendrive-ot bent az ujraindulas alatt.
+4. A masodik fazis ellenorzi, hogy mar egyik plugin sincs betoltve,
+   es a teljes AA/CP HDD konyvtarakat atmozgatja a privat mentesbe.
+   A regi parositasok, radioallapot, MFi, logok, beallitasok nem aktivak.
+   A mentest nem irja a pendrive-ra es nem tolti fel sehova.
+   Ha a masodik fazis nem indul magatol, teljes betoltes utan egyszer
+   huzd ki es dugd vissza a stick-et. MMIMODE.TXT mar CLEANUP.
+5. Csak akkor kesz, ha CICBOOT.TXT vegen REMOVE_RESULT=PASS,
+   AA_REMOVED=YES, CP_REMOVED=YES, WRAPPER_EXIT=0 es MMIMODE.TXT=DONE.
+   Vedd ki a pendrive-ot. Ekkor egyik AA/CP menupont sem lehet aktiv.
+   Uj telepitesnel ujra kell parositani a telefont.
+
+PRIVATE BACKUP: /mnt/hbdebug/bmws-remove-N (N=1..99). Nem aktiv telepites.
+A teljes eredeti HDD-adatot (az esetleges MFi kulcsokat is) megorzi
+az egysegen, root-only konyvtarban. A flash fajlokat ellenorzotten menti.
+A mentes szandekosan megmarad, kesobbi visszaallitas celjabol.
+A gyari Bluetooth es FSC, CFW/R00, navi, CIC kodolas nincs modositva.
+A telefonon a korabbi BMW-CIC-MMI AA/CP sajat kapcsolatot felejtsd el
+az uj parositas elott; a gyari BMW kihangositast nem kell torolni.
+
+Hiba: ne telepits ra, kuldd a CICBOOT.TXT-t. Ha CLEANUP allapotban van,
+a fazis ujra probalhato a CIC teljes betoltese utan, ugyanazzal a stickkel.
+MANUAL_REBOOT_REQUIRED eseten a flash fazis kesz, a CIC-et ujra kell inditani.
+Az INSTALL/ROLLBACK korabbi csomagok modjai itt nem ervenyesek.
+Host fajlrendszer-szimulacio megtortent, QNX/autos igazolas meg nincs.
