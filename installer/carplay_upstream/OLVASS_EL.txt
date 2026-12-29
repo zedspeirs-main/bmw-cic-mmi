@@ -1,4 +1,4 @@
-BMWS Retrofit CIC – Android Auto + Apple CarPlay, R2 integrációs jelölt
+BMWS Retrofit CIC – Android Auto + Apple CarPlay, R3 integrációs jelölt
 ======================================================
 KIZÁRÓLAG fejlesztői próba. Nem kész wireless vagy automatikus
 platformváltási kiadás. A gyári CIC-funkciókat nem módosítja
@@ -11,9 +11,11 @@ A telepítés ELŐFELTÉTELEI:
   MFI/certificate.p7b és MFI/identity.pk8 a pendrive gyökerében.
   A ZIP nem tartalmazza ezeket; nélkülük a telepítő nem ír a CIC-re.
   A fájlokat ne töltsd fel nyilvánosan és ne küldd el a naplókkal.
-- A működő AA menüben kapcsold KI az automatikus csatlakozást, válaszd
-  a Leválasztást, húzd ki a telefont és a TP-Link rádióadaptert.
-  A CarPlay automatikus indítása is ki lesz kapcsolva.
+- Húzd ki a telefont és a TP-Link rádióadaptert. A telepítő önállóan
+  szünetelteti az AA automatikus csatlakozását, nincs kézi menüállítás.
+  Siker után mindkét platform kézi indítású marad; rollback az eredeti
+  AA beállítást visszaállítja. Sikertelen, biztonságosan visszavont
+  telepítés után is visszaáll az eredeti AA beállítás.
 - Csak álló autóban, stabil tápellátással; tiszta FAT32 pendrive.
   Kicsomagolás a gyökérbe, a fenti két saját fájl elhelyezése.
 - MMIMODE.TXT = INSTALL (alapértelmezett). Kesztyűtartó USB-be,
@@ -35,6 +37,6 @@ Hiba vagy megszakadt telepítés után előbb ROLLBACK; ne telepíts rá vakon.
 Az eredeti AA és CP licencek, illetve notice-ok mellékelve vannak.
 A teljes csomag még nincs autóban ellenőrizve.
 
-R2: RC1-al azonos AA binárisok, korábban autóban működő indító,
+R3: automatikus AA szüneteltetés, RC1-gyel azonos AA binárisok, korábban autóban működő indító,
 aktív vetítés észlelésekor nincs telepítés vagy rollback.
 A vezetékes CarPlay tényleges iPhone-próbája még szükséges.

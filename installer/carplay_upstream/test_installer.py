@@ -14,7 +14,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 SCRIPT = (HERE / "install.sh").read_text()
 
-def test(zip_path):
+def test(zip_path, baseline):
     with tempfile.TemporaryDirectory() as td:
         root=Path(td)
         usb=root/"usb"
@@ -28,7 +28,7 @@ def test(zip_path):
         cph=root/"hbdebug/cpl"
         cpl=aap.parent/"CPL"
         pkg=usb/"BMWS"
-        for name,src in (("AAPlugin.so","AA-217.so"),("AAPlugin.xml","AA-OLD.xml"),("AAPlugin.manifest","AA.manifest")):
+        for name,src in (("AAPlugin.so",f"AA-{baseline}.so"),("AAPlugin.xml","AA-OLD.xml"),("AAPlugin.manifest","AA.manifest")):
             shutil.copyfile(pkg/src,aap/name)
         for f in (pkg/"AA-RUNTIME").iterdir(): shutil.copyfile(f,aah/f.name)
         aa_original=(aap/"AAPlugin.so").read_bytes()
@@ -53,11 +53,16 @@ def test(zip_path):
             assert r.returncode==expected and marker in r.stdout,(mode,r.returncode,r.stdout,r.stderr)
             assert (aap/"AAPlugin.so").read_bytes()==aa_original
             return r.stdout
-        run("INSTALL",1,"DISABLE_AA_AUTOCONNECT")
-        assert not cph.exists()
-        (aah/"radio/autoconnect.off").touch()
+        off=aah/"radio/autoconnect.off"
+        on=aah/"autoconnect.on"
+        saved=aah/".autoconnect.on.bmws-cpl.saved"
+        on.write_bytes(b"ORIGINAL\n")
+        def original_pref():
+            assert not off.exists() and not saved.exists() and on.read_bytes()==b"ORIGINAL\n"
+        original_pref()
         run("INSTALL",1,"ADD_AUTHORIZED_MFI_PAIR")
         assert not cph.exists()
+        original_pref()
         # Synthetic placeholders only to exercise presence checks. Never
         # place these in a shipped package or run them against a phone.
         (usb/"MFI").mkdir()
@@ -65,6 +70,7 @@ def test(zip_path):
             (usb/"MFI"/name).write_text("TEST ONLY")
         run("CHECK",0,"PREFLIGHT=PASS")
         assert not cph.exists()
+        original_pref()
         # Replace the upstream shell with the simulator, preserving its
         # expected byte length so the size gate still runs.
         size=(pkg/"cpl.sh").stat().st_size
@@ -85,8 +91,11 @@ exit 0
         (root/"busy").touch()
         run("INSTALL",1,"PROJECTION_BUSY_UNPLUG_PHONE_AND_ADAPTER")
         assert not cph.exists()
+        original_pref()
         (root/"busy").unlink()
         run("INSTALL",0,"INSTALL_RESULT=PASS")
+        assert off.read_text().strip()=="BMWS_CPL_R3_MANUAL_ONLY"
+        assert not on.exists() and saved.read_bytes()==b"ORIGINAL\n"
         assert (aap/"AAPlugin.xml").read_bytes()==(pkg/"AA-NEW.xml").read_bytes()
         assert (cpl/"CPPlugin.so").exists()
         run("INSTALL",1,"ROLLBACK_FIRST")
@@ -94,19 +103,30 @@ exit 0
         assert not (cpl/"CPPlugin.so").exists()
         assert (aap/"AAPlugin.xml").read_bytes()==xml_original
         assert (cph/"mfi/identity.pk8").exists()
+        original_pref()
         # Simulated upstream error after flash write must restore.
         (root/"fail").touch()
         run("INSTALL",1,"EMERGENCY_ROLLBACK=PASS")
         assert not (cpl/"CPPlugin.so").exists()
         assert not (usb/"BMWS.REBOOT").exists()
         assert (aap/"AAPlugin.xml").read_bytes()==xml_original
+        original_pref()
         (root/"fail").unlink()
+        # A user-created off marker must survive success and rollback unchanged.
+        off.write_bytes(b"USER\n")
+        run("INSTALL",0,"INSTALL_RESULT=PASS")
+        assert off.read_bytes()==b"USER\n" and not on.exists()
+        run("ROLLBACK",0,"ROLLBACK_RESULT=PASS")
+        assert off.read_bytes()==b"USER\n" and not saved.exists()
+        off.unlink()
+        original_pref()
         # Truncated payload rejected before any further flash writes.
         f=usb/"CPL/CPPlugin.so"
         f.write_bytes(f.read_bytes()[:-1])
         run("INSTALL",1,"PAYLOAD_SIZE:CPL/CPPlugin.so")
         assert not (cpl/"CPPlugin.so").exists()
-        print("PASS: auto-off, MFi gate, read-only check, install, exact AA preservation, retry refusal, rollback, failure recovery, truncation")
+        original_pref()
+        print(f"PASS {baseline}: automatic pause, MFi gate, CHECK, busy restore, install, preserved AA, rollback preference restore, failed update restore, user off retained, truncation")
 if __name__=="__main__":
-    test(Path(sys.argv[1]))
+    for baseline in (216,217): test(Path(sys.argv[1]),baseline)
 

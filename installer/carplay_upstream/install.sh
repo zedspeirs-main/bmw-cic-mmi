@@ -1,7 +1,7 @@
 #!/bin/ksh
 # BMWS CIC initial side-by-side installation, only known AA 0.2.16/17.
 # Reuses the pinned upstream CarPlay installer. No shared radio claim in
-# that binary: both automatic starts must be off; first test wired only.
+# that binary: pause AA automatically and retain manual-only mode until rollback.
 PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/opt/bin:/mnt/EFS_RO/bin:/proc/boot
 export PATH
 umask 077
@@ -21,7 +21,15 @@ DEFER="$USB/BMWS.REBOOT"
 RW=0
 DIRTY=0
 SUCCESS=0
+RADIO="$AAH/radio"
+AUTO_OFF="$RADIO/autoconnect.off"
+AUTO_ON="$AAH/autoconnect.on"
+AUTO_SAVED="$AAH/.autoconnect.on.bmws-cpl.saved"
+AUTO_TAG=BMWS_CPL_R3_MANUAL_ONLY
+PREF_OWNED=0
+PREF_PREEXISTING=0
 regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
+absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 same() { regular "$1" && regular "$2" && cmp "$1" "$2" >/dev/null 2>&1; }
 nonempty() { regular "$1" && [ -s "$1" ]; }
 die() { echo "ERROR=$*"; exit 1; }
@@ -80,6 +88,42 @@ rollback_flash() {
     if [ "$R" = 0 ] && regular "$DEFER"; then rm -f "$DEFER" || R=1; fi
     [ "$R" = 0 ]
 }
+# Same marker/rename protocol as the field-proven 0.2.16 recovery.
+# A user-created off marker is never overwritten or removed.
+our_off() {
+    regular "$AUTO_OFF" || return 1
+    read AV < "$AUTO_OFF"
+    [ "$AV" = "$AUTO_TAG" ]
+}
+restore_auto() {
+    [ "$PREF_OWNED" = 1 ] || return 0
+    if ! absent "$AUTO_SAVED"; then
+        regular "$AUTO_SAVED" && absent "$AUTO_ON" &&
+            mv "$AUTO_SAVED" "$AUTO_ON" || return 1
+    fi
+    if our_off; then rm -f "$AUTO_OFF" || return 1; fi
+    sync
+    echo AUTOCONNECT_RESTORED=YES
+}
+pause_auto() {
+    [ -d "$RADIO" ] && [ ! -L "$RADIO" ] || die RADIO_PATH
+    for A in "$AUTO_OFF" "$AUTO_ON" "$AUTO_SAVED"; do
+        if ! absent "$A"; then regular "$A" || die AUTO_PREF_CONFLICT; fi
+    done
+    if ! absent "$AUTO_SAVED" && ! absent "$AUTO_ON"; then die AUTO_PREF_CONFLICT; fi
+    if ! absent "$AUTO_SAVED" && absent "$AUTO_OFF"; then die AUTO_PREF_RECOVERY_CONFLICT; fi
+    if our_off || ! absent "$AUTO_SAVED"; then PREF_PREEXISTING=1; fi
+    PREF_OWNED=1
+    if absent "$AUTO_OFF"; then
+        (set -C; echo "$AUTO_TAG" > "$AUTO_OFF") || die AUTO_PAUSE_FAILED
+        our_off || die AUTO_PAUSE_FAILED
+    fi
+    if ! absent "$AUTO_ON"; then
+        absent "$AUTO_SAVED" && mv "$AUTO_ON" "$AUTO_SAVED" || die AUTO_PAUSE_FAILED
+    fi
+    sync
+    echo AUTOCONNECT_PAUSED=YES
+}
 wait_projection_idle() {
     N=0; IDLE=0
     echo WAITING_FOR_PROJECTION_IDLE
@@ -101,9 +145,21 @@ finish() {
     trap - EXIT
     trap '' HUP INT TERM
     if [ "$DIRTY" = 1 ] && [ "$SUCCESS" != 1 ]; then
-        if rollback_flash; then echo "EMERGENCY_ROLLBACK=PASS"; else echo "EMERGENCY_ROLLBACK=FAIL"; RC=2; fi
+        if rollback_flash; then echo "EMERGENCY_ROLLBACK=PASS"; DIRTY=0; else echo "EMERGENCY_ROLLBACK=FAIL"; RC=2; fi
     fi
     if [ "$RW" = 1 ]; then flash_ro || { echo "FLASH_READONLY=FAIL"; RC=3; }; fi
+    # Restore after rollback or a cleanly recovered failed attempt only.
+    # After successful side-by-side installation, keep AA manual until CP
+    # gains cooperative radio admission. Preserve the old preference for rollback.
+    if [ "$PREF_OWNED" = 1 ]; then
+        if [ "$MODE" = ROLLBACK ] && [ "$SUCCESS" = 1 ]; then
+            restore_auto || { echo AUTOCONNECT_RESTORE=FAIL; RC=4; }
+        elif [ "$SUCCESS" != 1 ] && [ "$DIRTY" = 0 ] && [ "$RW" = 0 ] && [ "$PREF_PREEXISTING" = 0 ]; then
+            restore_auto || { echo AUTOCONNECT_RESTORE=FAIL; RC=4; }
+        else
+            echo AUTOCONNECT_MANUAL_ONLY=YES
+        fi
+    fi
     sync
     echo "INSTALLER_EXIT=$RC"
     exit "$RC"
@@ -130,6 +186,7 @@ fi
 for F in libcicaa.so cicaalive dspload; do same "$AAH/$F" "$PKG/AA-RUNTIME/$F" || die "AA_RUNTIME:$F"; done
 if [ "$MODE" = ROLLBACK ]; then
     owned || die NOT_BMWS_CPL
+    pause_auto
     wait_projection_idle
     rollback_flash || die ROLLBACK_FAILED
     echo "ROLLBACK_RESULT=PASS"
@@ -148,11 +205,6 @@ else
 fi
 same "$AAP/AAPlugin.xml" "$PKG/AA-OLD.xml" || die ROLLBACK_FIRST
 [ ! -e "$STAGE" ] && [ ! -L "$STAGE" ] || die STALE_AA_STAGE
-if [ -f "$AAH/radio/backend21.on" ] && [ -f "$AAH/radio/ready211.on" ]; then
-    regular "$AAH/radio/autoconnect.off" || die DISABLE_AA_AUTOCONNECT_IN_MENU
-else
-    [ ! -e "$AAH/autoconnect.on" ] || die DISABLE_AA_AUTOCONNECT_IN_MENU
-fi
 regular "$USB/CPLSET/autostart.off" || die CP_AUTO_OFF_REQUIRED
 # Only user-authorized MFi pair; never embed/obtain keys in this package.
 nonempty "$USB/MFI/certificate.p7b" && nonempty "$USB/MFI/identity.pk8" || die ADD_AUTHORIZED_MFI_PAIR
@@ -184,7 +236,11 @@ done
 [ -n "$FREE" ] && [ "$FREE" -ge 128 ] || die FLASH_SPACE_UNVERIFIED
 echo "PREFLIGHT=PASS"
 if [ "$MODE" = CHECK ]; then SUCCESS=1; exit 0; fi
+pause_auto
 wait_projection_idle
+regular "$AUTO_OFF" && absent "$AUTO_ON" || die AUTO_PAUSE_LOST
+same "$AAP/AAPlugin.xml" "$PKG/AA-OLD.xml" || die AA_XML_CHANGED
+if ! same "$AAP/AAPlugin.so" "$PKG/AA-216.so" && ! same "$AAP/AAPlugin.so" "$PKG/AA-217.so"; then die AA_BINARY_CHANGED; fi
 if [ ! -d "$CPH" ]; then mkdir "$CPH" || die CP_HDD_CREATE; fi
 if ! owned; then
     echo "$ID" > "$OWNER" && owned && sync || die OWNER_WRITE
