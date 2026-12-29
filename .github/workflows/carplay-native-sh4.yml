@@ -1,0 +1,47 @@
+name: CarPlay native HMI SH4 build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/carplay-radio-lease]
+    paths:
+      - 'installer/bmws/hmi-native/**'
+      - '.github/workflows/carplay-native-sh4.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cp-sh4:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 15
+    steps:
+      - name: Install Linux SH4 cross compiler
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates python3 g++ g++-sh4-linux-gnu binutils-sh4-linux-gnu
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/checkout@v4
+        with:
+          repository: wdijahah/bmw-cic-mmi
+          ref: 63fe5dd98dd4b8541e465d3bde2a0494231d7f43
+          path: cp-pr2-upstream
+          persist-credentials: false
+          submodules: false
+      - name: Test native lifecycle and ABI checker
+        run: |
+          cd installer/bmws/hmi-native
+          BMWS_PR2_SOURCE="$GITHUB_WORKSPACE/cp-pr2-upstream" python3 -m unittest -v test_native_menu_candidate test_build_cp_sh4
+      - name: Build SH4 plugin and verify ABI
+        run: |
+          python3 installer/bmws/hmi-native/build_cp_sh4.py --upstream cp-pr2-upstream --out cp-native-sh4-output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cp-native-sh4-NOT-FOR-INSTALL
+          path: cp-native-sh4-output/
+          if-no-files-found: error
+          retention-days: 7
