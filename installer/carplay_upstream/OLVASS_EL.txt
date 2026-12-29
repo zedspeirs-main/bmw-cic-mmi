@@ -1,4 +1,4 @@
-BMWS Retrofit CIC – Android Auto + Apple CarPlay, R3 integrációs jelölt
+BMWS Retrofit CIC – Android Auto + Apple CarPlay, R4 integrációs jelölt
 ======================================================
 KIZÁRÓLAG fejlesztői próba. Nem kész wireless vagy automatikus
 platformváltási kiadás. A gyári CIC-funkciókat nem módosítja
@@ -40,3 +40,5 @@ A teljes csomag még nincs autóban ellenőrizve.
 R3: automatikus AA szüneteltetés, RC1-gyel azonos AA binárisok, korábban autóban működő indító,
 aktív vetítés észlelésekor nincs telepítés vagy rollback.
 A vezetékes CarPlay tényleges iPhone-próbája még szükséges.
+
+R4: véglegesítés meglévő, pontosan egyező C1A CarPlay telepítésnél; telepítés után rendszerinformáció-gyűjtés kihagyva.

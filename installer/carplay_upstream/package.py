@@ -46,6 +46,9 @@ def build(cp, aa, out):
             for name in z.namelist():
                 if name.startswith("LICENSES/") and not name.endswith("/"):
                     files["AA-"+name] = z.read(name)
+        end=b'prog "95 READING CIC INFO"\\ncpl_info\\nflush\\n'
+        assert files["CPL/install.sh"].endswith(end)
+        files["CPL/install.sh"]=files["CPL/install.sh"][:-len(end)]+b'if [ -n "$CPL_SKIP_INFO" ]; then\\n    echo CICINFO_SKIPPED\\nelse\\n    prog "95 READING CIC INFO"\\n    cpl_info\\nfi\\nflush\\n'
         files["BMWS/SIZES.TXT"] = "".join(
             f"{len(data)} {name}\n" for name,data in sorted(files.items())
             if name.startswith(("CPL/", "CPLSET/", "ICONS/", "BMWS/AA-")) or name in ("BMWS/cpl.sh", "BMWS/AA.manifest")).encode()

@@ -40,7 +40,7 @@ def test(zip_path, baseline):
         bin.mkdir()
         for name,content in {"mount":"#!/bin/sh\nexit 0\n","sync":"#!/bin/sh\nexit 0\n",
                              "sleep":"#!/bin/sh\nexit 0\n",
-                             "pidin":f"#!/bin/sh\necho procnto\n[ ! -f '{root/'busy'}' ] || echo cicaalive\nexit 0\n",
+                             "pidin":f"#!/bin/sh\necho procnto\n[ ! -f '{root/'old-installer'}' ] || echo '/bin/ksh /fs/usb0/BMWS/cpl.sh'\n[ ! -f '{root/'busy'}' ] || echo cicaalive\nexit 0\n",
                              "df":"#!/bin/sh\necho 'disk 32768 32000 768 98% /fake'\n"}.items():
             f=bin/name; f.write_text(content); f.chmod(0o755)
         # Exact rewrite of every device/root path; no production test flags.
@@ -76,12 +76,16 @@ def test(zip_path, baseline):
         size=(pkg/"cpl.sh").stat().st_size
         fake=f"""#!/bin/bash
 set -e
-mkdir -p '{cph}/mfi' '{cpl}'
+mkdir -p '{cph}/mfi' '{cph}/fw' '{cph}/icons' '{cpl}'
 cp '{usb}/CPL/'CPPlugin.so '{usb}/CPL/'CPPlugin.manifest '{cpl}/'
 cp '{usb}/CPL/'CPPlugin.xml '{usb}/CPL/'libcicplay.so '{usb}/CPL/'cicaalive '{usb}/CPL/'dspload '{usb}/CPL/'auxsrc '{cph}/'
 cp '{usb}/MFI/'* '{cph}/mfi/'
 touch '{cph}/autostart.off'
-echo test > '{cph}/dvd_dm642_cpl.bin'
+cp '{usb}/CPL/fw/'* '{cph}/fw/'
+cp '{usb}/ICONS/'*.png '{cph}/icons/'
+cp '{usb}/CPL/h264blob_2363004.bin' '{cph}/h264blob.bin'
+truncate -s 3448740 '{cph}/dvd_dm642_cpl.bin'
+echo called >> '{root}/upstream-calls'
 touch "$CPL_DEFER_REBOOT"
 [ ! -f '{root}/fail' ] || exit 86
 exit 0
@@ -98,7 +102,27 @@ exit 0
         assert not on.exists() and saved.read_bytes()==b"ORIGINAL\n"
         assert (aap/"AAPlugin.xml").read_bytes()==(pkg/"AA-NEW.xml").read_bytes()
         assert (cpl/"CPPlugin.so").exists()
-        run("INSTALL",1,"ROLLBACK_FIRST")
+        # Emulate interrupted R3: CP installed but XML still old.
+        (aap/"AAPlugin.xml").chmod(0o644)
+        (aap/"AAPlugin.xml").write_bytes(xml_original)
+        calls=(root/"upstream-calls").read_bytes()
+        (root/"old-installer").touch()
+        run("INSTALL",1,"PREVIOUS_CPL_INSTALLER_ACTIVE")
+        (root/"old-installer").unlink()
+        (root/"helper").touch()  # stale R3 helper; must not be executed or removed
+        assert "CPL_ALREADY_INSTALLED=YES" in run("INSTALL",0,"INSTALL_RESULT=PASS")
+        assert (root/"upstream-calls").read_bytes()==calls
+        assert (root/"helper").exists()
+        (root/"helper").unlink()
+        assert (aap/"AAPlugin.xml").read_bytes()==(pkg/"AA-NEW.xml").read_bytes()
+        # Verify mismatched installed DSP is not overwritten.
+        dsp=cph/"dvd_dm642_cpl.bin"
+        dsp.write_bytes(b"bad")
+        run("INSTALL",1,"RESUME_DSP_SIZE")
+        assert dsp.read_bytes()==b"bad"
+        with dsp.open("wb") as target: target.truncate(3448740)
+        run("INSTALL",0,"CPL_ALREADY_INSTALLED=YES")
+        assert (root/"upstream-calls").read_bytes()==calls
         run("ROLLBACK",0,"ROLLBACK_RESULT=PASS")
         assert not (cpl/"CPPlugin.so").exists()
         assert (aap/"AAPlugin.xml").read_bytes()==xml_original

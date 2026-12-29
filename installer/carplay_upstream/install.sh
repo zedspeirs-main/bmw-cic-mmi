@@ -21,6 +21,7 @@ DEFER="$USB/BMWS.REBOOT"
 RW=0
 DIRTY=0
 SUCCESS=0
+RESUME=0
 RADIO="$AAH/radio"
 AUTO_OFF="$RADIO/autoconnect.off"
 AUTO_ON="$AAH/autoconnect.on"
@@ -130,6 +131,7 @@ wait_projection_idle() {
     while [ "$N" -lt 30 ]; do
         PROCS=$(pidin arg 2>/dev/null) || die PROCESS_QUERY_FAILED
         case "$PROCS" in *procnto*) ;; *) die PROCESS_QUERY_INCOMPLETE;; esac
+        case "$PROCS" in *BMWS/cpl.sh*) die PREVIOUS_CPL_INSTALLER_ACTIVE;; esac
         case "$PROCS" in
             *cic_radio_provider*|*cic_radio_supervisor*|*cic_radio_pair*|*cicaalive*) IDLE=0;;
             *) IDLE=$((IDLE+1));;
@@ -145,7 +147,9 @@ finish() {
     trap - EXIT
     trap '' HUP INT TERM
     if [ "$DIRTY" = 1 ] && [ "$SUCCESS" != 1 ]; then
-        if rollback_flash; then echo "EMERGENCY_ROLLBACK=PASS"; DIRTY=0; else echo "EMERGENCY_ROLLBACK=FAIL"; RC=2; fi
+        if [ "$RESUME" = 1 ]; then
+            if flash_rw && restore_xml && flash_ro; then echo RESUME_XML_ROLLBACK=PASS; DIRTY=0; else echo RESUME_XML_ROLLBACK=FAIL; RC=2; fi
+        elif rollback_flash; then echo "EMERGENCY_ROLLBACK=PASS"; DIRTY=0; else echo "EMERGENCY_ROLLBACK=FAIL"; RC=2; fi
     fi
     if [ "$RW" = 1 ]; then flash_ro || { echo "FLASH_READONLY=FAIL"; RC=3; }; fi
     # Restore after rollback or a cleanly recovered failed attempt only.
@@ -198,12 +202,20 @@ fi
 # Check before touching any persistent CIC file.
 if [ -d "$CPH" ] || [ -d "$CPL" ]; then
     owned || die EXISTING_CARPLAY_NOT_OURS
-    # Reinstallation only after the previous test was rolled back.
-    for F in "$CPL"/* "$CPL"/.[!.]*; do [ ! -e "$F" ] && [ ! -L "$F" ] || die ROLLBACK_FIRST; done
+    if same "$CPL/CPPlugin.so" "$USB/CPL/CPPlugin.so" &&
+       same "$CPL/CPPlugin.manifest" "$USB/CPL/CPPlugin.manifest"; then
+        RESUME=1
+        for F in "$CPL"/* "$CPL"/.[!.]*; do
+            case "$F" in "$CPL/CPPlugin.so"|"$CPL/CPPlugin.manifest") ;; *) absent "$F" || die UNEXPECTED_CP_FLASH;; esac
+        done
+        echo EXISTING_CP_FLASH=MATCH
+    else
+        for F in "$CPL"/* "$CPL"/.[!.]*; do absent "$F" || die ROLLBACK_FIRST; done
+    fi
 else
     [ ! -e "$CPH" ] && [ ! -e "$CPL" ] || die CP_PATH_CONFLICT
 fi
-same "$AAP/AAPlugin.xml" "$PKG/AA-OLD.xml" || die ROLLBACK_FIRST
+if [ "$RESUME" = 0 ]; then same "$AAP/AAPlugin.xml" "$PKG/AA-OLD.xml" || die ROLLBACK_FIRST; fi
 [ ! -e "$STAGE" ] && [ ! -L "$STAGE" ] || die STALE_AA_STAGE
 regular "$USB/CPLSET/autostart.off" || die CP_AUTO_OFF_REQUIRED
 # Only user-authorized MFi pair; never embed/obtain keys in this package.
@@ -225,8 +237,33 @@ while read EXPECT REL; do
     [ "$5" = "$EXPECT" ] || die "PAYLOAD_SIZE:$REL"
 done < "$PKG/SIZES.TXT"
 # Original installer uses /tmp/cpl_dspload; never overwrite another operation.
-[ ! -e /tmp/cpl_dspload ] && [ ! -L /tmp/cpl_dspload ] &&
-    [ ! -e /tmp/cpl_dsp.bin ] && [ ! -L /tmp/cpl_dsp.bin ] || die UPSTREAM_HELPER_BUSY
+if [ "$RESUME" = 0 ]; then
+    absent /tmp/cpl_dspload && absent /tmp/cpl_dsp.bin || die UPSTREAM_HELPER_BUSY
+fi
+verify_cp_files() {
+    for F in CPPlugin.so CPPlugin.manifest; do same "$CPL/$F" "$USB/CPL/$F" || die "CP_FLASH:$F"; done
+    for F in CPPlugin.xml libcicplay.so cicaalive dspload auxsrc; do same "$CPH/$F" "$USB/CPL/$F" || die "CP_HDD:$F"; done
+    nonempty "$CPH/dvd_dm642_cpl.bin" || die CP_DSP
+    regular "$CPH/autostart.off" || die CP_AUTO_OFF_FAILED
+    same "$CPH/mfi/certificate.p7b" "$USB/MFI/certificate.p7b" &&
+    same "$CPH/mfi/identity.pk8" "$USB/MFI/identity.pk8" || die CP_IDENTITY_COPY
+    for F in rtl8821c_config.bin rtl8821c_fw.bin rtw8821c_fw.bin; do
+        same "$CPH/fw/$F" "$USB/CPL/fw/$F" || die "CP_FW:$F"
+    done
+    for F in icon_104.png icon_156.png icon_256.png; do
+        same "$CPH/icons/$F" "$USB/ICONS/$F" || die "CP_ICON:$F"
+    done
+    if [ "$RESUME" = 1 ]; then
+        # The reported field install used C1A 2363004 and PATCH_OK, 3448740 bytes.
+        # Only the exact known C1A blob and generated image size are accepted for
+        # resume. No recomputation or write to the installed DSP.
+        same "$CPH/h264blob.bin" "$USB/CPL/h264blob_2363004.bin" || die RESUME_DSP_BLOB
+        set -- $(ls -l "$CPH/dvd_dm642_cpl.bin")
+        [ "$5" = 3448740 ] || die RESUME_DSP_SIZE
+        echo EXISTING_CP_FILES=PASS
+    fi
+}
+if [ "$RESUME" = 1 ]; then verify_cp_files; fi
 FREE=
 P=
 for W in $(df -k "$FLASH" 2>/dev/null); do
@@ -239,7 +276,9 @@ if [ "$MODE" = CHECK ]; then SUCCESS=1; exit 0; fi
 pause_auto
 wait_projection_idle
 regular "$AUTO_OFF" && absent "$AUTO_ON" || die AUTO_PAUSE_LOST
-same "$AAP/AAPlugin.xml" "$PKG/AA-OLD.xml" || die AA_XML_CHANGED
+if ! same "$AAP/AAPlugin.xml" "$PKG/AA-OLD.xml"; then
+    [ "$RESUME" = 1 ] && same "$AAP/AAPlugin.xml" "$PKG/AA-NEW.xml" || die AA_XML_CHANGED
+fi
 if ! same "$AAP/AAPlugin.so" "$PKG/AA-216.so" && ! same "$AAP/AAPlugin.so" "$PKG/AA-217.so"; then die AA_BINARY_CHANGED; fi
 if [ ! -d "$CPH" ]; then mkdir "$CPH" || die CP_HDD_CREATE; fi
 if ! owned; then
@@ -249,21 +288,24 @@ fi
 # The marker belongs to this package, and is only advisory to the
 # upstream installer. A fresh copy of the same stick can always roll back.
 [ ! -e "$DEFER" ] && [ ! -L "$DEFER" ] || die STALE_REBOOT_MARKER
-DIRTY=1
-BMWS_USB="$USB" CPL_DEFER_REBOOT="$DEFER" CPL_SKIP_LOGS=1 /bin/ksh "$PKG/cpl.sh"
-UP_RC=$?
-# Upstream helper is ours (absent before invocation); do not retain in /tmp.
-rm -f /tmp/cpl_dspload
-# Original helper always attempts RO; explicitly require it again.
-RW=1
-flash_ro || die UPSTREAM_FLASH_RO
-[ "$UP_RC" = 0 ] || die "UPSTREAM_INSTALL:$UP_RC"
-for F in CPPlugin.so CPPlugin.manifest; do same "$CPL/$F" "$USB/CPL/$F" || die "CP_FLASH:$F"; done
-for F in CPPlugin.xml libcicplay.so cicaalive dspload auxsrc; do same "$CPH/$F" "$USB/CPL/$F" || die "CP_HDD:$F"; done
-nonempty "$CPH/dvd_dm642_cpl.bin" || die CP_DSP
-regular "$CPH/autostart.off" || die CP_AUTO_OFF_FAILED
-same "$CPH/mfi/certificate.p7b" "$USB/MFI/certificate.p7b" &&
-same "$CPH/mfi/identity.pk8" "$USB/MFI/identity.pk8" || die CP_IDENTITY_COPY
+if [ "$RESUME" = 0 ]; then
+    DIRTY=1
+    echo CPL_INSTALL_START
+    sync
+    BMWS_USB="$USB" CPL_DEFER_REBOOT="$DEFER" CPL_SKIP_LOGS=1 CPL_SKIP_INFO=1 /bin/ksh "$PKG/cpl.sh"
+    UP_RC=$?
+    echo "CPL_INSTALL_EXIT=$UP_RC"
+    rm -f /tmp/cpl_dspload
+    RW=1
+    flash_ro || die UPSTREAM_FLASH_RO
+    [ "$UP_RC" = 0 ] || die "UPSTREAM_INSTALL:$UP_RC"
+else
+    echo CPL_ALREADY_INSTALLED=YES
+    RW=1
+    flash_ro || die RESUME_FLASH_RO
+fi
+echo FLASH_READONLY=PASS
+verify_cp_files
 # Rename only the AA XML labels after CP finished and was verified.
 flash_rw || die AA_XML_RW
 cp "$PKG/AA-NEW.xml" "$STAGE" && same "$PKG/AA-NEW.xml" "$STAGE" &&

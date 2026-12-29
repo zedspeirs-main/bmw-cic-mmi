@@ -21,6 +21,9 @@ def build(old,rc1,out):
     hook=(HERE/"copie_scr.plain.sh").read_bytes()
     files["copie_scr.sh"]=transform(hook)
     assert transform(files["copie_scr.sh"])==hook
+    end=b'prog "95 READING CIC INFO"\\ncpl_info\\nflush\\n'
+    assert files["CPL/install.sh"].endswith(end)
+    files["CPL/install.sh"]=files["CPL/install.sh"][:-len(end)]+b'if [ -n "$CPL_SKIP_INFO" ]; then\\n    echo CICINFO_SKIPPED\\nelse\\n    prog "95 READING CIC INFO"\\n    cpl_info\\nfi\\nflush\\n'
     files["BMWS/SIZES.TXT"]="".join(f"{len(data)} {name}\n" for name,data in sorted(files.items()) if name.startswith(("CPL/","CPLSET/","ICONS/","BMWS/AA-")) or name in ("BMWS/cpl.sh","BMWS/AA.manifest")).encode()
     files["OLVASS_EL.txt"]=(HERE/"OLVASS_EL.txt").read_bytes()
     files.pop("SHA256.JSON")
