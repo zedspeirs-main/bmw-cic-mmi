@@ -12,10 +12,11 @@ LOCK="$TMP/bmws_abi_probe.lock"
 PID=
 OWN=0
 rc=1
-[ -d "$USB" ] && [ -d "$TMP" ] || exit 2
-[ ! -e "$LOG" ] && [ ! -L "$LOG" ] || exit 2
-( set -C; printf 'RUNNING=ABI_PROBE\n' > "$LOG" ) 2>/dev/null || exit 2
-log() { printf '%s\n' "$*" >> "$LOG"; }
+[ -d "$USB" ] && [ -d "$TMP" ] || { echo "ERROR=USB_OR_TMP"; exit 2; }
+[ ! -e "$LOG" ] && [ ! -L "$LOG" ] || { echo "ERROR=OLD_LOG"; exit 2; }
+( set -C; echo "RUNNING=ABI_PROBE_R2" > "$LOG" ) || { echo "ERROR=LOG_CREATE"; exit 2; }
+sync || exit 2
+log() { echo "$*"; echo "$*" >> "$LOG"; }
 finish() {
     rc=$?
     trap - EXIT
@@ -49,7 +50,7 @@ uname -a >> "$LOG" 2>&1
 # No mkdir: this QNX /tmp has flat namespace. Never remove an old guard.
 [ ! -e "$NATIVE" ] && [ ! -L "$NATIVE" ] && [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ] ||
     { log 'ERROR=PROBE_BUSY'; exit 2; }
-( set -C; printf '%s\n' "$$" > "$LOCK" ) 2>/dev/null || { log 'ERROR=PROBE_BUSY'; exit 2; }
+( set -C; echo "$$" > "$LOCK" ) || { log 'ERROR=PROBE_BUSY'; exit 2; }
 OWN=1
 # A previous session must never be overwritten, even if the lock changed.
 [ ! -e "$NATIVE" ] && [ ! -L "$NATIVE" ] || { OWN=0; log 'ERROR=PROBE_BUSY'; exit 2; }
@@ -82,7 +83,7 @@ PID=
 log "NATIVE_EXIT=$nrc"
 [ "$nrc" = 0 ] || { log 'PROBE_RESULT=FAIL'; exit 1; }
 for line in DIRENT=PASS MAPDEBUG=PASS MAPINFO_MARKER=PASS PROCFS_SELF_PROBE=PASS MENU_DISABLED_UNVERIFIED_ABI; do
-    grep -x "$line" "$LOG" >/dev/null 2>&1 || { log "ERROR=MISSING_$line"; exit 1; }
+    grep "^$line\$" "$LOG" >/dev/null 2>&1 || { log "ERROR=MISSING_$line"; exit 1; }
 done
 log 'PROBE_RESULT=PASS'
 exit 0

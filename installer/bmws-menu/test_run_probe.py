@@ -57,4 +57,34 @@ class Probe(unittest.TestCase):
     def test_missing_payload(self):
         self.assertNotEqual(self.start(),0)
         self.assertIn("ERROR=PAYLOAD",self.log.read_text())
+class Hook(unittest.TestCase):
+    def setUp(self):
+        self.d=tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        self.root=Path(self.d.name)
+        self.pay=self.root/"BMWSPROBE"
+        self.pay.mkdir()
+        (self.pay/"PROBE.ID").write_text("BMWS_MENU_ABI_PROBE_V2\n")
+        (self.root/"MMIMODE.TXT").write_text("PROBE\n")
+        (self.root/"CICBOOT.TXT").write_text("PENDING\n")
+        # Linux fixture replaces only the missing target shell. The real
+        # mount-discovery, logging and one-shot logic is executed unchanged.
+        self.hook=self.root/"hook.sh"
+        self.hook.write_text((HERE/"probe-wrapper.sh").read_text().replace("/bin/ksh ","/bin/sh "))
+        (self.pay/"run-probe.sh").write_text("echo CHILD_STARTED; exit 4\n")
+    def start(self):
+        return subprocess.run(["sh",str(self.hook)],cwd="/tmp",capture_output=True,timeout=10).returncode
+    def test_child_failure_is_visible(self):
+        self.assertEqual(self.start(),4)
+        log=(self.root/"CICBOOT.TXT").read_text()
+        self.assertIn("RUNNING=ABI_PROBE_R2",log)
+        self.assertIn("CHILD_STARTED",log)
+        self.assertIn("WRAPPER_EXIT=4",log)
+        self.assertEqual((self.root/"MMIMODE.TXT").read_text(),"DONE\n")
+        self.assertNotEqual(self.start(),0)
+        self.assertEqual((self.root/"CICBOOT.TXT").read_text(),log)
+    def test_wrong_marker_does_not_run(self):
+        (self.pay/"PROBE.ID").write_text("OLD\n")
+        self.assertNotEqual(self.start(),0)
+        self.assertEqual((self.root/"CICBOOT.TXT").read_text(),"PENDING\n")
 if __name__=="__main__":unittest.main()

@@ -35,7 +35,8 @@ def package(candidate, out, commit):
     files={
         "copie_scr.sh":hook,
         "CICBOOT.TXT":b"PENDING\n",
-        "BMWSPROBE/PROBE.ID":b"BMWS_MENU_ABI_PROBE_V1\n",
+        "BMWSPROBE/PROBE.ID":b"BMWS_MENU_ABI_PROBE_V2\n",
+        "MMIMODE.TXT":b"PROBE\n",
         "BMWSPROBE/bmws-instmenu.experimental":exe,
         "BMWSPROBE/ABI-REPORT.JSON":report,
         "BMWSPROBE/BUILD.TXT":(commit+"\n").encode("ascii"),
@@ -43,14 +44,14 @@ def package(candidate, out, commit):
         "BMWSPROBE/LICENSE.md":(HERE/"LICENSE.md").read_bytes(),
         "BMWSPROBE/NOTICE.md":(HERE/"NOTICE.md").read_bytes(),
         "OLVASS_EL.txt":(
-            "BMWS Retrofit CIC - nativ telepito ABI ellenorzes\n"
+            "BMWS Retrofit CIC - nativ telepito ABI ellenorzes R2\n"
             "Ez NEM telepito! Nem irja a CIC alkalmazasait, kodolasat, parositasait.\n"
             "Nem foglalja le a kijelzot es nem indit ujra. Allo autoban teszteld.\n"
             "1. Ures FAT32 pendrive gyokerbe csomagold ki.\n"
             "2. Bekapcsolt CIC-nel tedd a kesztyutarto USB portjaba.\n"
-            "3. Varj legalabb 30 masodpercet. Ne huzd ki futas kozben.\n"
+            "3. Varj legalabb 40 masodpercet. Ne huzd ki futas kozben.\n"
             "4. Kuldd el a CICBOOT.TXT es BMWSABI.TXT fajlokat.\n"
-            "A pendrive csak egyszer fut: BMWSABI.TXT jelenlete megakadalyozza az ujrafutast.\n"
+            "A pendrive csak egyszer fut: MMIMODE.TXT DONE ertekre valt.\n"
             "A sikeres probe sem jelenti, hogy az interaktiv menu mar hasznalhato.\n"
         ).encode("ascii"),
     }

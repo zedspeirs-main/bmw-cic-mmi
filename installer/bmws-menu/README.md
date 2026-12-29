@@ -250,3 +250,12 @@ PROCFS_SELF_PROBE=PASS, MENU_DISABLED_UNVERIFIED_ABI, NATIVE_EXIT=0,
 PROBE_RESULT=PASS, PROBE_EXIT=0 and WRAPPER_EXIT=0. A pass validates only
 the exercised self-procfs operations, not HMI writes, graphics, or actual
 target library export closure. No production installer is changed.
+
+#### R2 field feedback: empty CICBOOT.TXT
+
+The first USB test returned an empty CICBOOT.TXT. R2 uses the already
+field-tested RC1 mount-discovery, echo, one-shot MMIMODE and immediate
+sync pattern instead of assuming printf and a fixed USB path. Child
+stdout/stderr is captured in CICBOOT.TXT as well as native diagnostics
+in BMWSABI.TXT. The binary is unchanged when repackaging the successful
+R1 build; this is a shell startup fix, not evidence that the ABI works.
