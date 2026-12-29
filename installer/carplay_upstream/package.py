@@ -30,7 +30,7 @@ def build(cp, aa, out):
             "BMWS/AA-NEW.xml": (staged/"CANDIDATE/AAPlugin.xml").read_bytes(),
             "BMWS/AA.manifest": (ref/"AAPlugin.manifest").read_bytes(),
             "BMWS/AA-217.so": (ref/"AAPlugin.so").read_bytes(),
-            "BMWS/cpl.sh": (staged/"SOURCE/cpl.sh").read_bytes(),
+            "BMWS/cpl.sh": (staged/"SOURCE/cpl.sh").read_bytes().replace(b"USB=/fs/usb0\n", b"USB=${BMWS_USB:-/fs/usb0}\n"),
             "BMWS/install.sh": (HERE/"install.sh").read_bytes(),
             "BMWS/PROVENANCE.json": (staged/"PROVENANCE.json").read_bytes(),
             "copie_scr.sh": transform((HERE/"copie_scr.plain.sh").read_bytes()),

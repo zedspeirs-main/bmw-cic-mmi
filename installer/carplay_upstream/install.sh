@@ -6,7 +6,8 @@ PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/opt/bin:/mnt/EFS_RO/bin:
 export PATH
 umask 077
 MODE="$1"
-USB=/fs/usb0
+USB="$2"
+[ -n "$USB" ] || exit 1
 PKG="$USB/BMWS"
 FLASH=/mnt/EFS_RO
 AAP="$FLASH/Hmi/data/ro/Plugins/AAP"
@@ -79,6 +80,22 @@ rollback_flash() {
     if [ "$R" = 0 ] && regular "$DEFER"; then rm -f "$DEFER" || R=1; fi
     [ "$R" = 0 ]
 }
+wait_projection_idle() {
+    N=0; IDLE=0
+    echo WAITING_FOR_PROJECTION_IDLE
+    while [ "$N" -lt 30 ]; do
+        PROCS=$(pidin arg 2>/dev/null) || die PROCESS_QUERY_FAILED
+        case "$PROCS" in *procnto*) ;; *) die PROCESS_QUERY_INCOMPLETE;; esac
+        case "$PROCS" in
+            *cic_radio_provider*|*cic_radio_supervisor*|*cic_radio_pair*|*cicaalive*) IDLE=0;;
+            *) IDLE=$((IDLE+1));;
+        esac
+        if [ "$IDLE" -ge 3 ]; then echo PROJECTION_IDLE=PASS; return 0; fi
+        N=$((N+1))
+        sleep 1 || die WAIT_FAILED
+    done
+    die PROJECTION_BUSY_UNPLUG_PHONE_AND_ADAPTER
+}
 finish() {
     RC="$1"
     trap - EXIT
@@ -113,6 +130,7 @@ fi
 for F in libcicaa.so cicaalive dspload; do same "$AAH/$F" "$PKG/AA-RUNTIME/$F" || die "AA_RUNTIME:$F"; done
 if [ "$MODE" = ROLLBACK ]; then
     owned || die NOT_BMWS_CPL
+    wait_projection_idle
     rollback_flash || die ROLLBACK_FAILED
     echo "ROLLBACK_RESULT=PASS"
     echo "CP_HDD_RETAINED=YES"
@@ -155,7 +173,8 @@ while read EXPECT REL; do
     [ "$5" = "$EXPECT" ] || die "PAYLOAD_SIZE:$REL"
 done < "$PKG/SIZES.TXT"
 # Original installer uses /tmp/cpl_dspload; never overwrite another operation.
-[ ! -e /tmp/cpl_dspload ] && [ ! -L /tmp/cpl_dspload ] || die UPSTREAM_HELPER_BUSY
+[ ! -e /tmp/cpl_dspload ] && [ ! -L /tmp/cpl_dspload ] &&
+    [ ! -e /tmp/cpl_dsp.bin ] && [ ! -L /tmp/cpl_dsp.bin ] || die UPSTREAM_HELPER_BUSY
 FREE=
 P=
 for W in $(df -k "$FLASH" 2>/dev/null); do
@@ -165,6 +184,7 @@ done
 [ -n "$FREE" ] && [ "$FREE" -ge 128 ] || die FLASH_SPACE_UNVERIFIED
 echo "PREFLIGHT=PASS"
 if [ "$MODE" = CHECK ]; then SUCCESS=1; exit 0; fi
+wait_projection_idle
 if [ ! -d "$CPH" ]; then mkdir "$CPH" || die CP_HDD_CREATE; fi
 if ! owned; then
     echo "$ID" > "$OWNER" && owned && sync || die OWNER_WRITE
@@ -174,7 +194,7 @@ fi
 # upstream installer. A fresh copy of the same stick can always roll back.
 [ ! -e "$DEFER" ] && [ ! -L "$DEFER" ] || die STALE_REBOOT_MARKER
 DIRTY=1
-CPL_DEFER_REBOOT="$DEFER" CPL_SKIP_LOGS=1 /bin/ksh "$PKG/cpl.sh"
+BMWS_USB="$USB" CPL_DEFER_REBOOT="$DEFER" CPL_SKIP_LOGS=1 /bin/ksh "$PKG/cpl.sh"
 UP_RC=$?
 # Upstream helper is ours (absent before invocation); do not retain in /tmp.
 rm -f /tmp/cpl_dspload

@@ -39,15 +39,17 @@ def test(zip_path):
         bin=root/"bin"
         bin.mkdir()
         for name,content in {"mount":"#!/bin/sh\nexit 0\n","sync":"#!/bin/sh\nexit 0\n",
+                             "sleep":"#!/bin/sh\nexit 0\n",
+                             "pidin":f"#!/bin/sh\necho procnto\n[ ! -f '{root/'busy'}' ] || echo cicaalive\nexit 0\n",
                              "df":"#!/bin/sh\necho 'disk 32768 32000 768 98% /fake'\n"}.items():
             f=bin/name; f.write_text(content); f.chmod(0o755)
         # Exact rewrite of every device/root path; no production test flags.
-        src=SCRIPT.replace("/fs/usb0",str(usb)).replace("/mnt/EFS_RO",str(root/"flash")).replace("/mnt/hbdebug",str(root/"hbdebug")).replace("/mnt/hbuser",str(root/"hbuser")).replace("/tmp/cpl_dspload",str(root/"helper")).replace("/bin/ksh","/bin/bash")
+        src=SCRIPT.replace("/fs/usb0",str(usb)).replace("/mnt/EFS_RO",str(root/"flash")).replace("/mnt/hbdebug",str(root/"hbdebug")).replace("/mnt/hbuser",str(root/"hbuser")).replace("/tmp/cpl_dspload",str(root/"helper")).replace("/tmp/cpl_dsp.bin",str(root/"dsp")).replace("/bin/ksh","/bin/bash")
         src=src.replace("PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:", "PATH="+str(bin)+":/bin:/usr/bin:")
         driver=root/"install.sh"
         driver.write_text(src)
         def run(mode,expected,marker):
-            r=subprocess.run(["bash",str(driver),mode],capture_output=True,text=True)
+            r=subprocess.run(["bash",str(driver),mode,str(usb)],capture_output=True,text=True)
             assert r.returncode==expected and marker in r.stdout,(mode,r.returncode,r.stdout,r.stderr)
             assert (aap/"AAPlugin.so").read_bytes()==aa_original
             return r.stdout
@@ -80,6 +82,10 @@ exit 0
 """
         assert len(fake)<size
         (pkg/"cpl.sh").write_bytes(fake.encode()+b"\n"+b"#"*(size-len(fake)-1))
+        (root/"busy").touch()
+        run("INSTALL",1,"PROJECTION_BUSY_UNPLUG_PHONE_AND_ADAPTER")
+        assert not cph.exists()
+        (root/"busy").unlink()
         run("INSTALL",0,"INSTALL_RESULT=PASS")
         assert (aap/"AAPlugin.xml").read_bytes()==(pkg/"AA-NEW.xml").read_bytes()
         assert (cpl/"CPPlugin.so").exists()
@@ -103,3 +109,4 @@ exit 0
         print("PASS: auto-off, MFi gate, read-only check, install, exact AA preservation, retry refusal, rollback, failure recovery, truncation")
 if __name__=="__main__":
     test(Path(sys.argv[1]))
+

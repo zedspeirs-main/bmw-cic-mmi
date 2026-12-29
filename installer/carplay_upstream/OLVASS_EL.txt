@@ -1,4 +1,4 @@
-BMWS CIC – első közös telepítő, kísérleti 0.3.0-alpha
+BMWS Retrofit CIC – Android Auto + Apple CarPlay, R2 integrációs jelölt
 ======================================================
 KIZÁRÓLAG fejlesztői próba. Nem kész wireless vagy automatikus
 platformváltási kiadás. A gyári CIC-funkciókat nem módosítja
@@ -34,3 +34,7 @@ Már létező idegen CarPlay telepítést nem ír felül.
 Hiba vagy megszakadt telepítés után előbb ROLLBACK; ne telepíts rá vakon.
 Az eredeti AA és CP licencek, illetve notice-ok mellékelve vannak.
 A teljes csomag még nincs autóban ellenőrizve.
+
+R2: RC1-al azonos AA binárisok, korábban autóban működő indító,
+aktív vetítés észlelésekor nincs telepítés vagy rollback.
+A vezetékes CarPlay tényleges iPhone-próbája még szükséges.
