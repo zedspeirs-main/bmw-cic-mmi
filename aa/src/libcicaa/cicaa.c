@@ -82,7 +82,8 @@ int cicaa_auto_admission_wait(void)
 {
     int wait;
     pthread_mutex_lock(&g_start_lock);
-    wait=aa_other_hold_wait(&g_other_hold,connection_ms());
+    wait=aa_other_hold_wait(&g_other_hold,connection_ms(),
+        mmi_window_present(MMI_CP_WINDOW_NAME),MMI_CP_OFFER_MS);
     pthread_mutex_unlock(&g_start_lock);
     return wait;
 }
@@ -93,7 +94,7 @@ static void yield_other_phone(void)
 {
     pthread_mutex_lock(&g_start_lock);
     if(!g_radio_cancel&&!g_launch_uncertain){
-        g_other_hold.since=connection_ms();g_other_hold.active=1;
+        aa_other_hold_begin(&g_other_hold,connection_ms(),AA_HOLD_WIRED);
         snprintf(g_result,sizeof g_result,"iPhone detected; waiting for CarPlay");
     }
     pthread_mutex_unlock(&g_start_lock);
@@ -107,7 +108,7 @@ static void yield_wireless_probe(void)
     if(!g_radio_cancel&&!g_launch_uncertain&&g_projection_claim>=0&&
        mmi_dual_probe_enabled(AAP_DIR "/radio","/mnt/hbdebug/cpl","/mnt/hbdebug/cpl/state")&&
        mmi_window_open(MMI_CP_WINDOW_NAME)){
-        g_other_hold.since=connection_ms();g_other_hold.active=1;
+        aa_other_hold_begin(&g_other_hold,connection_ms(),AA_HOLD_CP_WINDOW);
         snprintf(g_result,sizeof g_result,"Waiting for wireless CarPlay discovery");
     }
     pthread_mutex_unlock(&g_start_lock);
@@ -383,7 +384,8 @@ static int start_worker(void *arg)
 #ifdef CICAA_EXPERIMENTAL_RADIO
     if(g_launch_uncertain){pthread_mutex_unlock(&g_start_lock);return -1;}
     if(arg && ((struct radio_request*)arg)->background &&
-       aa_other_hold_wait(&g_other_hold,connection_ms())){
+       aa_other_hold_wait(&g_other_hold,connection_ms(),
+        mmi_window_present(MMI_CP_WINDOW_NAME),MMI_CP_OFFER_MS)){
         pthread_mutex_unlock(&g_start_lock);return 3;
     }
 #endif

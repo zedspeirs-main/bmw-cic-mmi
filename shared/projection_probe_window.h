@@ -12,6 +12,8 @@
 #include <stdio.h>
 #define MMI_CP_WINDOW_NAME "/cicmmi_cp_probe_window_v1"
 #define MMI_CP_IDLE_PROBE_MS 25000UL
+#define MMI_CP_OFFER_MS 35000UL
+#define MMI_CP_PEER_GRACE_MS 90000UL
 static inline int mmi_window_present(const char *name)
 {
     int fd=shm_open(name,O_RDONLY,0);
@@ -57,17 +59,39 @@ static inline int mmi_dual_probe_enabled(const char *aa,const char *cp,const cha
         mmi_probe_marker(cp,"autostart.off",0,0)&&
         mmi_probe_marker(state,"bt_bonds.txt",1,1);
 }
-/* Call under the session lock. A peer arriving before expiry prevents
- * revocation. A callback arriving after closure must not enqueue a stream. */
-struct mmi_idle_probe { unsigned long since; int enabled,peer,closed; };
+/* Call under the session lock. A tentative RFCOMM/STA event gets a bounded
+ * negotiation grace, not permanent ownership. Repeated link events cannot
+ * extend it indefinitely. Confirmed AirPlay sessions are never revoked here.
+ * A callback arriving after closure must not enqueue a stream. */
+struct mmi_idle_probe {
+    unsigned long since, peer_since;
+    int enabled,peer,closed;
+};
 static inline void mmi_idle_probe_begin(struct mmi_idle_probe *p,int enabled,unsigned long now)
-{p->since=now;p->enabled=enabled;p->peer=p->closed=0;}
-static inline int mmi_idle_probe_peer(struct mmi_idle_probe *p)
-{if(p->closed)return 0;p->peer=1;return 1;}
+{p->since=now;p->peer_since=0;p->enabled=enabled;p->peer=p->closed=0;}
+static inline int mmi_idle_probe_peer(struct mmi_idle_probe *p,unsigned long now)
+{
+    if(p->closed)return 0;
+    if(!p->peer){p->peer=1;p->peer_since=now;}
+    return 1;
+}
+static inline int mmi_idle_probe_unclaimed(const struct mmi_idle_probe *p,
+                                             unsigned long now,int phone_seen)
+{
+    return !phone_seen && (!p->peer ||
+        (unsigned long)(now-p->peer_since)>=MMI_CP_PEER_GRACE_MS);
+}
 static inline int mmi_idle_probe_expire(struct mmi_idle_probe *p,unsigned long now,int phone_seen)
 {
-    if(!p->enabled||p->peer||p->closed||phone_seen||
+    if(!p->enabled||p->closed||!mmi_idle_probe_unclaimed(p,now,phone_seen)||
        (unsigned long)(now-p->since)<MMI_CP_IDLE_PROBE_MS)return 0;
+    p->closed=1;return 1;
+}
+/* Preference changed while the listener was active. Same peer protection
+ * as the timed handoff; close the admission gate before returning success. */
+static inline int mmi_idle_probe_revoke(struct mmi_idle_probe *p,unsigned long now,int phone_seen)
+{
+    if(p->closed||!mmi_idle_probe_unclaimed(p,now,phone_seen))return 0;
     p->closed=1;return 1;
 }
 #endif

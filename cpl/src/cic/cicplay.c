@@ -1230,7 +1230,7 @@ static void on_wl_rfcomm_ready(void *user, struct cp_stream *stream, const char 
     struct cp_stream *old = NULL;
     (void)user;
     pthread_mutex_lock(&g_lock);
-    if(!mmi_idle_probe_peer(&g_idle_probe)){
+    if(!mmi_idle_probe_peer(&g_idle_probe,(unsigned long)mono_ms())){
         pthread_mutex_unlock(&g_lock);
         if(stream)stream->close(stream);
         return;
@@ -1256,7 +1256,10 @@ static void on_wl_sta_authorized(void *user, const uint8_t sta_mac[6])
 {
     (void)user;
     pthread_mutex_lock(&g_lock);
-    mmi_idle_probe_peer(&g_idle_probe);
+    if(!mmi_idle_probe_peer(&g_idle_probe,(unsigned long)mono_ms())){
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
     pthread_mutex_unlock(&g_lock);
     LOGI(TAG, "wireless STA %02x:%02x:%02x:%02x:%02x:%02x authorized on 5 GHz AP",
          sta_mac[0], sta_mac[1], sta_mac[2], sta_mac[3], sta_mac[4], sta_mac[5]);
@@ -1961,7 +1964,7 @@ static void *worker(void *arg)
             pthread_mutex_unlock(&g_lock);
             if(idle){
                 snprintf(g_result,sizeof(g_result),"%s",CPL_MSG_AUTO_TARGET_GONE);
-                LOGI(TAG,"CarPlay discovery window idle: returning admission to AA");
+                LOGI(TAG,"CarPlay discovery window expired without AirPlay: returning admission to AA");
                 break;
             }
         }
@@ -1973,8 +1976,7 @@ static void *worker(void *arg)
                 /* A callback may have accepted a phone while checking files. */
                 int idle;
                 pthread_mutex_lock(&g_lock);
-                idle=!g_phone_came&&!g_idle_probe.peer;
-                if(idle&&start.handoff)g_idle_probe.closed=1;
+                idle=mmi_idle_probe_revoke(&g_idle_probe,(unsigned long)mono_ms(),g_phone_came);
                 pthread_mutex_unlock(&g_lock);
                 if (idle) {
                     snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_AUTO_TARGET_GONE);

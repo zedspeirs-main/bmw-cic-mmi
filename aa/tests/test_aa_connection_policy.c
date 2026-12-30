@@ -55,10 +55,18 @@ int main(void)
     assert(!aa_other_usb_due(&o,AA_MODE_AUTO,AA_DEVICE_UNKNOWN,1,1,2600));
     assert(!aa_other_usb_due(&o,AA_MODE_AUTO,iphone,1,1,ULONG_MAX-249));
     assert(aa_other_usb_due(&o,AA_MODE_AUTO,iphone,1,1,250));
-    struct aa_other_hold hold={ULONG_MAX-999,1};
-    assert(aa_other_hold_wait(&hold,8999));
-    assert(!aa_other_hold_wait(&hold,9000));
-    hold.active=0;assert(!aa_other_hold_wait(&hold,1));
+    struct aa_other_hold hold={ULONG_MAX-999,AA_HOLD_WIRED};
+    assert(aa_other_hold_wait(&hold,8999,0,35000UL));
+    assert(!aa_other_hold_wait(&hold,9000,0,35000UL));
+    hold.active=0;assert(!aa_other_hold_wait(&hold,1,1,35000UL));
+    aa_other_hold_begin(&hold,1000,AA_HOLD_CP_WINDOW);
+    assert(aa_other_hold_wait(&hold,11000,1,35000UL)); /* old 10 s gap was too short */
+    assert(aa_other_hold_wait(&hold,35999,1,35000UL));
+    assert(!aa_other_hold_wait(&hold,36000,1,35000UL)); /* absent CP must not block forever */
+    assert(!aa_other_hold_wait(&hold,2000,0,35000UL)); /* CP closed its window */
+    aa_other_hold_begin(&hold,ULONG_MAX-999,AA_HOLD_CP_WINDOW);
+    assert(aa_other_hold_wait(&hold,33999,1,35000UL));
+    assert(!aa_other_hold_wait(&hold,34000,1,35000UL));
     puts("AA transport selection, known USB identifiers, deferred background handoff and bounded retry: PASS");
     return 0;
 }

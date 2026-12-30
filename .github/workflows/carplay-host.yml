@@ -7,12 +7,18 @@ on:
     paths:
       - 'cpl/**'
       - 'shared/**'
+      - 'aa/src/libcicaa/aa_connection_policy.h'
+      - 'aa/src/libcicaa/cicaa.c'
+      - 'aa/tests/test_aa_connection_policy.c'
       - '.github/workflows/carplay-host.yml'
   pull_request:
     branches: [develop]
     paths:
       - 'cpl/**'
       - 'shared/**'
+      - 'aa/src/libcicaa/aa_connection_policy.h'
+      - 'aa/src/libcicaa/cicaa.c'
+      - 'aa/tests/test_aa_connection_policy.c'
       - '.github/workflows/carplay-host.yml'
 
 permissions:
@@ -36,6 +42,10 @@ jobs:
           for script in cpl/tests/run_*tests.sh; do
             sh "$script"
           done
+      - name: Run Android Auto admission policy regression
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_connection_policy.c -o /tmp/aa-policy
+          /tmp/aa-policy
       - name: Check 32-bit HMI declarations
         run: |
           g++ -m32 -D__QNX__ -std=gnu++98 -fno-exceptions -fno-rtti \

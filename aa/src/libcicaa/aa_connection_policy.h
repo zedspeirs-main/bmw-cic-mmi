@@ -59,10 +59,17 @@ static inline int aa_connection_select_intent(int mode,int devices,int backgroun
     return aa_other_phone(mode,devices,background)?AA_PATH_WAIT:aa_connection_select(mode,devices);
 }
 #define AA_OTHER_RETRY_MS 10000UL
+enum aa_hold_kind { AA_HOLD_NONE=0, AA_HOLD_WIRED=1, AA_HOLD_CP_WINDOW=2 };
 struct aa_other_hold { unsigned long since; int active; };
-static inline int aa_other_hold_wait(const struct aa_other_hold *h,unsigned long now)
+static inline void aa_other_hold_begin(struct aa_other_hold *h,unsigned long now,int kind)
+{h->since=now;h->active=kind;}
+static inline int aa_other_hold_wait(const struct aa_other_hold *h,unsigned long now,
+                                     int cp_window_present,unsigned long cp_offer_ms)
 {
-    return h->active && (unsigned long)(now-h->since)<AA_OTHER_RETRY_MS;
+    unsigned long elapsed=now-h->since;
+    if(h->active==AA_HOLD_WIRED)return elapsed<AA_OTHER_RETRY_MS;
+    if(h->active==AA_HOLD_CP_WINDOW)return cp_window_present&&elapsed<cp_offer_ms;
+    return 0;
 }
 /* During a wireless session require a continuous 500 ms positive USB hint.
  * Unknown/absent resets the debounce. No selection is changed while a worker
