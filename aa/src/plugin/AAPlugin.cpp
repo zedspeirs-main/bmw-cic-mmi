@@ -391,6 +391,7 @@ static volatile int g_foreign_audio = 0, g_audio_watch = 0;
 static AaResume g_resume;                /* HMI thread only; no static constructor */
 static volatile unsigned g_display_serial = 0; // incremented only after native player confirms start
 static volatile unsigned g_resume_serial = 0; /* Connect retry generation, HMI writes */
+static volatile unsigned g_native_stop_serial = 0; /* direct HMI stop generation */
 
 /* ---------------- iDrive -> Android keycodes ---------------- */
 /* TerminalUI (car-verified): field11 low16 = key, high16 = detents; field12 != 0 = down.
@@ -1408,6 +1409,9 @@ static void auto_tick(bmw::PluginApp* app) {
         } else if (command == 4) {
             g_auto_background_stop = background; g_auto_player.stop(b, now);
         } else if ((g_resume.native_blocked || (g_resume.audio_blocked && !g_live_user)) && g_auto_player.active() && g_auto_player.phase != AUTO_STOPPING) {
+            /* This stop bypasses auto_request(4). The poller may still
+             * think its earlier start is active if demand returns quickly. */
+            ++g_native_stop_serial;
             g_auto_background_stop = 1; g_auto_player.stop(b, now);
         }
         if (g_live_user || g_auto_player.phase == AUTO_STOPPING) g_auto_player.tick(b, now);
@@ -1536,6 +1540,7 @@ static void* aa_poll_thread(void*) {
     unsigned started_serial = g_display_serial;
     unsigned long requested_at = 0;
     unsigned seen_retry = g_resume_serial;
+    unsigned seen_native_stop = g_native_stop_serial;
     keymap_load();
     alog("=== AA session ===");
     bool defer_media=false;
@@ -1585,6 +1590,8 @@ static void* aa_poll_thread(void*) {
             }
         }
         if(!media_ready || !g_aa_busy())continue;
+        if (demand.observe_native_stop(g_native_stop_serial, seen_native_stop))
+            alog("native teardown -> invalidate previous display request");
         unsigned retry = g_resume_serial;
         if (retry != seen_retry && demand.manual_retry(auto_busy_control(), g_live_disp))
             seen_retry = retry;

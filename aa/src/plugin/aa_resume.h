@@ -93,6 +93,17 @@ struct AaDisplayDemand {
         return 0;
     }
     void accepted(int cmd) { if (cmd == 1) { requested = 1; ++attempts; confirmed = 0; } else if (cmd == 4) { requested = attempts = confirmed = 0; } }
+    /* The HMI can start a native parking/audio teardown between two AA
+     * polls, without the poller ever issuing command 4. Invalidate its
+     * previously accepted start exactly once for each such stop. The caller
+     * still needs positive demand, a ready stream and an idle worker before
+     * queuing another start. Do not retry generic player failures this way. */
+    bool observe_native_stop(unsigned generation, unsigned& seen) {
+        if (generation == seen) return false;
+        seen = generation;
+        requested = attempts = confirmed = 0;
+        return true;
+    }
     /* An explicit Connect may retry a failed native start, but cannot
        discard an outstanding start/stop while the worker is still busy. */
     bool manual_retry(int busy, int displayed) {
@@ -102,3 +113,4 @@ struct AaDisplayDemand {
     }
 };
 #endif
+

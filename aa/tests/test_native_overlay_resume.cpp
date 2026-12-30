@@ -123,5 +123,35 @@ int main()
     assert(d.command(1,1)==1); d.accepted(1);
     assert(!d.manual_retry(1,0)); assert(d.command(0,0)==4);
     d.accepted(4); assert(d.manual_retry(0,0)); assert(d.command(1,1)==1);
-    std::puts("AA native overlay: PDC 11/12/13, delayed return, unknown, different app, disconnect, initial start, wrap, focus and display latch PASS");
+    // A native stop/return can happen between two poll samples. The
+    // old start was confirmed and the poll never issued command 4.
+    AaDisplayDemand rapid={0,0,0};
+    unsigned observed=0;
+    rapid.accepted(1);
+    assert(!rapid.retry_failed(0,1) && rapid.confirmed);
+    r.begin(); r.display_started(); r.native_hold();
+    assert(!r.effective());
+    r.native_end(true); assert(r.effective());
+    // Positive demand alone cannot clear the old confirmed start while
+    // the worker still owns the previous display.
+    assert(rapid.manual_retry(1,1));
+    assert(rapid.command(1,1)==0);
+    // The independently observed native teardown invalidates this latch.
+    assert(rapid.observe_native_stop(1,observed));
+    assert(!rapid.requested && !rapid.confirmed && !rapid.attempts);
+    assert(rapid.command(0,1)==0); // native owner still blocks demand
+    assert(rapid.command(1,0)==0); // no ready video
+    assert(rapid.command(1,1)==1); // caller still checks worker ownership
+    rapid.accepted(1);
+    assert(!rapid.observe_native_stop(1,observed)); // duplicate: preserve budget
+    assert(rapid.requested && rapid.attempts==1);
+    observed=~0u;
+    assert(rapid.observe_native_stop(0,observed)); // generation wraps
+    // Generic player failure without a native stop is not a new return.
+    rapid.accepted(1);
+    assert(!rapid.retry_failed(1,1) && rapid.confirmed);
+    assert(!rapid.observe_native_stop(0,observed));
+    assert(rapid.command(1,1)==0);
+    std::puts("AA native overlay: PDC 11/12/13, delayed return, unknown, different app, disconnect, initial start, wrap, focus, rapid native teardown/return and display latch PASS");
 }
+

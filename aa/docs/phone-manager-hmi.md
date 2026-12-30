@@ -64,3 +64,14 @@ Connect remains a wired AA request. Unknown USB inventory still follows the
 legacy wired discovery path; this is not complete iPhone hotplug detection
 during an already running wired search. The DSP is deferred until the current
 AA session supplies screen-ready evidence. Both menus remain independent.
+
+## Native interruption display-latch recovery
+A parking or native-audio interruption may stop the video worker directly
+from the HMI callback, between two AA poll samples. The poller now observes
+a separate stop generation and invalidates the previously accepted display
+request once. It may queue a new start only when existing return evidence,
+the live AA session and video readiness allow it; the worker's ownership
+checks still prohibit overlapping teardown. Generic player failure is not
+treated as a native return. This addresses a reproducible state-machine
+race, not a new decoder for HVAC/vehicle warning events. Those event paths
+still require field verification.
