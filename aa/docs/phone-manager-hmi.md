@@ -75,3 +75,18 @@ checks still prohibit overlapping teardown. Generic player failure is not
 treated as a native return. This addresses a reproducible state-machine
 race, not a new decoder for HVAC/vehicle warning events. Those event paths
 still require field verification.
+
+## Matched review output against the working R4
+The native SH4 workflow now builds the HMI, backend and all three radio
+executables from one checkout. Its final job rejects mixed source commits,
+incorrect report digests, missing programs, incorrect SH4 types and the
+wrong phone-manager XML. It includes a review plan with the intended six
+update targets and the exact non-secret baseline binary/manifest digests
+from the R4 installer.
+
+The resulting BMWS-AA-MATCHED-REVIEW.zip is deliberately **not an
+installer**: it has no autorun, no credentials, no paired phone records,
+no stock firmware and no CarPlay replacement binary. New native CarPlay
+source changes require a separate native build. No existing R4 file is
+modified by this workflow. The target ABI and transaction/rollback
+implementation must be verified before an in-car upgrade ZIP is produced.

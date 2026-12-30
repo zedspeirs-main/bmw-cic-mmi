@@ -189,7 +189,8 @@ def build(args):
                 raise ValueError("Reference comparison failed: " + json.dumps(comparison))
             report["reference_comparison"] = comparison
         report.update({"compiler": version, "status": "EXPERIMENTAL_NOT_FOR_DEPLOYMENT",
-                       "runtime_verified": False,"phone_manager":args.phone_manager})
+                       "runtime_verified": False,"phone_manager":args.phone_manager,
+                       "sha256":hashlib.sha256(candidate.read_bytes()).hexdigest()})
         (args.out / "AAPlugin.experimental.so").write_bytes(candidate.read_bytes())
         (args.out / "abi-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Static checks passed; NOT validated on CIC. No USB bundle generated.")
@@ -215,6 +216,10 @@ def main():
         build(args)
         if args.phone_manager:
             (args.out/"AAPlugin.xml").write_bytes((ROOT/"src/plugin/AAPlugin.phone-manager.xml").read_bytes())
+            report_path=args.out/"abi-report.json"
+            report=json.loads(report_path.read_text())
+            report["xml_sha256"]=hashlib.sha256((args.out/"AAPlugin.xml").read_bytes()).hexdigest()
+            report_path.write_text(json.dumps(report,indent=2)+"\n")
         elif args.auto_transport and not args.compat_hmi:
             xml=ET.parse(ROOT/"src/plugin/AAPlugin.xml")
             root=xml.getroot().find("pluginApp")

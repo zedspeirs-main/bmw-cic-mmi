@@ -7,6 +7,8 @@ on:
   push:
     branches: [feature/carplay-radio-lease]
     paths:
+      - 'aa/src/plugin/**'
+      - 'aa/tools/build_sdk_free.py'
       - 'aa/src/libcicaa/**'
       - 'aa/src/common/**'
       - 'cpl/src/**'
@@ -25,17 +27,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [aa-backend, radio-processes]
+        component: [aa-hmi, aa-backend, radio-processes]
     steps:
       - name: Install SH4 cross compiler
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates python3 gcc-sh4-linux-gnu binutils-sh4-linux-gnu binutils
+          apt-get install -y --no-install-recommends git ca-certificates python3 gcc-sh4-linux-gnu g++-sh4-linux-gnu binutils-sh4-linux-gnu binutils
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           submodules: false
       - name: Fetch pinned sources
+        if: matrix.component != 'aa-hmi'
         run: |
           # Container root and checkout owner differ. Trust only this runner's checkout.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -44,10 +47,15 @@ jobs:
             git submodule update --init --depth 1 cpl/third_party/lwip
           fi
       - name: Check field ABI metadata
+        if: matrix.component != 'aa-hmi'
         run: |
           python3 tools/test_field_abi_profile.py
           python3 tools/test_check_cic_imports.py
           python3 tools/test_check_libcicaa_abi.py
+      - name: Compile matched Android Auto HMI
+        if: matrix.component == 'aa-hmi'
+        run: |
+          python3 aa/tools/build_sdk_free.py --experimental --alpha-hungarian --auto-transport --compat-hmi --phone-manager --out native-out
       - name: Compile matched Android Auto backend
         if: matrix.component == 'aa-backend'
         run: |
@@ -66,5 +74,35 @@ jobs:
         with:
           name: native-sh4-${{ matrix.component }}-not-for-installation
           path: native-out/
+          if-no-files-found: error
+          retention-days: 7
+
+  matched-review:
+    needs: native-sh4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-sh4-aa-hmi-not-for-installation
+          path: candidate-inputs/aa-hmi
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-sh4-aa-backend-not-for-installation
+          path: candidate-inputs/aa-backend
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-sh4-radio-processes-not-for-installation
+          path: candidate-inputs/radio-processes
+      - name: Verify same-commit candidate and assemble review bundle
+        run: |
+          python3 tools/test_assemble_matched_aa_candidate.py
+          python3 tools/assemble_matched_aa_candidate.py --inputs candidate-inputs --commit "$(git rev-parse HEAD)" --out BMWS-AA-MATCHED-REVIEW.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BMWS-AA-matched-review-not-for-installation
+          path: BMWS-AA-MATCHED-REVIEW.zip
           if-no-files-found: error
           retention-days: 7
