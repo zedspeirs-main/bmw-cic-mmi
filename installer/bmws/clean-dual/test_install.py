@@ -79,4 +79,34 @@ class Install(unittest.TestCase):
  def test_no_wrong_archive_selection(self):
   p=self.hdd/"bmws-remove-2";p.mkdir();(p/"ID").write_text("BMWS_REMOVE_R1\n");(p/"PHASE").write_text("FLASH_REMOVED\n")
   r=self.runmode("CHECK");self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn("CREDENTIAL_BACKUP=1",r.stdout)
+ def residual(self,app):
+  p=self.hdd/app;p.mkdir();(p/"saved").write_bytes(b"old data");return p
+ def test_residual_both_archived(self):
+  self.residual("aap");self.residual("cpl")
+  r=self.runmode();self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+  self.assertIn("INSTALLER_REV=R2",r.stdout)
+  for app in ("aap","cpl"):
+   self.assertEqual((self.hdd/f"bmws-clean-r1-1/residual-{app}/saved").read_bytes(),b"old data")
+   self.assertFalse((self.hdd/app/"saved").exists())
+ def test_residual_restored_on_patch_failure(self):
+  self.residual("aap");self.residual("cpl")
+  r=self.runmode(PATCH_FAIL="1");self.assertIn("ROLLBACK=PASS",r.stdout)
+  for app in ("aap","cpl"):self.assertEqual((self.hdd/app/"saved").read_bytes(),b"old data")
+  self.assertFalse((self.reg/"AAP").exists())
+ def test_residual_busy_untouched(self):
+  p=self.residual("aap");r=self.runmode(BUSY="1");self.assertIn("HMI_NOT_CLEAN",r.stdout)
+  self.assertEqual((p/"saved").read_bytes(),b"old data")
+ def test_residual_missing_credentials_untouched(self):
+  p=self.residual("aap");(self.back/"cpl/mfi/identity.pk8").unlink()
+  r=self.runmode();self.assertIn("CREDENTIAL_FILE_MISSING=",r.stdout)
+  self.assertEqual((p/"saved").read_bytes(),b"old data")
+ def test_residual_symlink_refused(self):
+  (self.hdd/"aap").symlink_to(self.back/"aap")
+  r=self.runmode();self.assertIn("RESIDUAL_NOT_DIRECTORY",r.stdout)
+  self.assertTrue((self.hdd/"aap").is_symlink())
+ def test_check_residual_no_changes(self):
+  p=self.residual("aap");r=self.runmode("CHECK")
+  self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+  self.assertEqual((p/"saved").read_bytes(),b"old data")
 if __name__=="__main__":unittest.main()
+

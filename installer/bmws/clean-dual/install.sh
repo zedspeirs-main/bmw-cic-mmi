@@ -19,6 +19,8 @@ MADEAA=0
 MADECP=0
 MADEFA=0
 MADEFC=0
+MOVEDAA=0
+MOVEDCP=0
 absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
 dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
@@ -71,11 +73,13 @@ credentials() {
     dir "$B" && regular "$B/ID" && regular "$B/PHASE" || return 1
     read BID < "$B/ID"; read PH < "$B/PHASE"
     [ "$BID" = BMWS_REMOVE_R1 ] && [ "$PH" = COMPLETE ] || return 1
-    dir "$B/aap" && dir "$B/cpl" && dir "$B/cpl/mfi" || return 1
-    for X in "$B/aap/hu.crt" "$B/aap/hu.key" "$B/cpl/mfi/certificate.p7b" "$B/cpl/mfi/identity.pk8"; do
-        regular "$X" && [ -s "$X" ] || return 1
-    done
     echo "CREDENTIAL_BACKUP=$IDX"
+    for X in "$B/aap" "$B/cpl" "$B/cpl/mfi"; do
+        dir "$X" || { echo "CREDENTIAL_DIR_MISSING=$X"; return 1; }
+    done
+    for X in "$B/aap/hu.crt" "$B/aap/hu.key" "$B/cpl/mfi/certificate.p7b" "$B/cpl/mfi/identity.pk8"; do
+        regular "$X" && [ -s "$X" ] || { echo "CREDENTIAL_FILE_MISSING=$X"; return 1; }
+    done
 }
 # Target sizes are generated from the exact host-verified payload.
 verify_payload() {
@@ -114,6 +118,8 @@ rollback() {
     fi
     if [ "$MADEAA" = 1 ]; then absent "$TX/aap" && mv "$AA" "$TX/aap" || return 1; fi
     if [ "$MADECP" = 1 ]; then absent "$TX/cpl" && mv "$CP" "$TX/cpl" || return 1; fi
+    if [ "$MOVEDAA" = 1 ]; then absent "$AA" && mv "$TX/residual-aap" "$AA" || return 1; fi
+    if [ "$MOVEDCP" = 1 ]; then absent "$CP" && mv "$TX/residual-cpl" "$CP" || return 1; fi
     echo FAILED > "$TX/PHASE" && sync
 }
 finish() {
@@ -128,7 +134,15 @@ finish() {
 }
 case "$MODE" in CHECK|INSTALL) ;; *) die MODE;; esac
 dir "$PKG" && dir "$REG" && dir "$HDD" || die PATH
-for X in "$AA" "$CP" "$REG/AAP" "$REG/CPL"; do absent "$X" || die "NOT_CLEAN:$X"; done
+echo INSTALLER_REV=R2
+# Flash registry must be clean. HDD remnants alone do not prove active projection.
+for X in "$REG/AAP" "$REG/CPL"; do absent "$X" || die "NOT_CLEAN:$X"; done
+for X in "$AA" "$CP"; do
+    if ! absent "$X"; then
+        dir "$X" || die "RESIDUAL_NOT_DIRECTORY:$X"
+        echo "HDD_RESIDUAL_PRESENT=$X"
+    fi
+done
 for X in /mnt/hbuser/*/ro/Plugins/AAP /mnt/hbuser/*/ro/Plugins/CPL; do absent "$X" || die ALTERNATE_REGISTRY; done
 clean_hmi || die HMI_NOT_CLEAN
 echo HMI_CLEAN=PASS
@@ -168,7 +182,26 @@ while [ "$I" -le 99 ]; do
 done
 [ "$I" -le 99 ] && mkdir "$TX" && chmod 700 "$TX" || die TX_CREATE
 DIRTY=1
-echo BMWS_CLEAN_R1 > "$TX/ID" && echo STAGING > "$TX/PHASE" && sync || die JOURNAL
+echo BMWS_CLEAN_R2 > "$TX/ID" && echo STAGING > "$TX/PHASE" && sync || die JOURNAL
+# Require the completed remove archive, idle HMI and clean flash again before
+# moving any residual HDD data. Preserve it privately in the transaction.
+clean_hmi || die HMI_CHANGED_BEFORE_ARCHIVE
+absent "$REG/AAP" && absent "$REG/CPL" || die REGISTRY_CHANGED_BEFORE_ARCHIVE
+if ! absent "$AA"; then
+    dir "$AA" && absent "$TX/residual-aap" || die AA_RESIDUAL_UNSAFE
+    mv "$AA" "$TX/residual-aap" || die AA_RESIDUAL_ARCHIVE
+    MOVEDAA=1
+    absent "$AA" && dir "$TX/residual-aap" || die AA_RESIDUAL_VERIFY
+    echo "HDD_RESIDUAL_ARCHIVED=$TX/residual-aap"
+fi
+if ! absent "$CP"; then
+    dir "$CP" && absent "$TX/residual-cpl" || die CP_RESIDUAL_UNSAFE
+    mv "$CP" "$TX/residual-cpl" || die CP_RESIDUAL_ARCHIVE
+    MOVEDCP=1
+    absent "$CP" && dir "$TX/residual-cpl" || die CP_RESIDUAL_VERIFY
+    echo "HDD_RESIDUAL_ARCHIVED=$TX/residual-cpl"
+fi
+sync
 mkdir "$AA" || die AA_DIR
 MADEAA=1
 mkdir "$CP" || die CP_DIR
