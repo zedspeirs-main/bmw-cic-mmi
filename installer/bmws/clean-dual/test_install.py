@@ -59,7 +59,7 @@ class Install(unittest.TestCase):
  def test_mapped(self):
   r=self.runmode(MAPPED="1");self.assertIn("HMI_NOT_CLEAN",r.stdout);self.assert_clean()
  def test_missing_credential(self):
-  (self.back/"aap/hu.key").unlink();r=self.runmode();self.assertIn("OWN_CREDENTIALS_REQUIRED",r.stdout);self.assert_clean()
+  (self.back/"aap/hu.key").unlink();r=self.runmode();self.assertIn("REQUIRED_CREDENTIAL_PAIR_MISSING",r.stdout);self.assert_clean()
  def test_missing_seed(self):
   (self.pkg/"ENTROPY.BIN").unlink();r=self.runmode();self.assertIn("PREPARE_ENTROPY_REQUIRED",r.stdout);self.assert_clean()
  def test_corrupt_payload(self):
@@ -78,13 +78,13 @@ class Install(unittest.TestCase):
   (self.reg/"AAP").mkdir();(self.reg/"AAP/keep").write_text("existing");r=self.runmode();self.assertIn("NOT_CLEAN",r.stdout);self.assertEqual((self.reg/"AAP/keep").read_text(),"existing")
  def test_no_wrong_archive_selection(self):
   p=self.hdd/"bmws-remove-2";p.mkdir();(p/"ID").write_text("BMWS_REMOVE_R1\n");(p/"PHASE").write_text("FLASH_REMOVED\n")
-  r=self.runmode("CHECK");self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn("CREDENTIAL_BACKUP=1",r.stdout)
+  r=self.runmode("CHECK");self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn("AA_CREDENTIAL_SOURCE=BACKUP-1",r.stdout)
  def residual(self,app):
   p=self.hdd/app;p.mkdir();(p/"saved").write_bytes(b"old data");return p
  def test_residual_both_archived(self):
   self.residual("aap");self.residual("cpl")
   r=self.runmode();self.assertEqual(r.returncode,0,r.stdout+r.stderr)
-  self.assertIn("INSTALLER_REV=R2",r.stdout)
+  self.assertIn("INSTALLER_REV=R3",r.stdout)
   for app in ("aap","cpl"):
    self.assertEqual((self.hdd/f"bmws-clean-r1-1/residual-{app}/saved").read_bytes(),b"old data")
    self.assertFalse((self.hdd/app/"saved").exists())
@@ -98,7 +98,7 @@ class Install(unittest.TestCase):
   self.assertEqual((p/"saved").read_bytes(),b"old data")
  def test_residual_missing_credentials_untouched(self):
   p=self.residual("aap");(self.back/"cpl/mfi/identity.pk8").unlink()
-  r=self.runmode();self.assertIn("CREDENTIAL_FILE_MISSING=",r.stdout)
+  r=self.runmode();self.assertIn("CREDENTIAL_PAIR_MISSING=CP",r.stdout)
   self.assertEqual((p/"saved").read_bytes(),b"old data")
  def test_residual_symlink_refused(self):
   (self.hdd/"aap").symlink_to(self.back/"aap")
@@ -108,5 +108,32 @@ class Install(unittest.TestCase):
   p=self.residual("aap");r=self.runmode("CHECK")
   self.assertEqual(r.returncode,0,r.stdout+r.stderr)
   self.assertEqual((p/"saved").read_bytes(),b"old data")
+ def fake_usb_cp(self):
+  p=self.usb/"MFI";p.mkdir()
+  (p/"certificate.p7b").write_bytes(b"fixture cert")
+  (p/"identity.pk8").write_bytes(b"fixture identity")
+ def test_user_exact_missing_cpl_backup(self):
+  shutil.rmtree(self.back/"cpl");self.fake_usb_cp()
+  r=self.runmode();self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+  self.assertIn("AA_CREDENTIAL_SOURCE=BACKUP-1",r.stdout)
+  self.assertIn("CP_CREDENTIAL_SOURCE=USB",r.stdout)
+  self.assertEqual((self.hdd/"cpl/mfi/identity.pk8").read_bytes(),b"fixture identity")
+ def test_completely_fresh_both_usb(self):
+  shutil.rmtree(self.back);self.fake_usb_cp()
+  (self.usb/"AAHU.CRT").write_bytes(b"fixture AA cert")
+  (self.usb/"AAHU.KEY").write_bytes(b"fixture AA key")
+  r=self.runmode();self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+  self.assertIn("AA_CREDENTIAL_SOURCE=USB",r.stdout)
+  self.assertIn("CP_CREDENTIAL_SOURCE=USB",r.stdout)
+ def test_incomplete_usb_pair_refused(self):
+  p=self.usb/"MFI";p.mkdir();(p/"certificate.p7b").write_bytes(b"fixture cert")
+  r=self.runmode();self.assertIn("CREDENTIAL_USB_PAIR_INCOMPLETE=CP",r.stdout);self.assert_clean()
+ def test_split_complete_archives(self):
+  p=self.hdd/"bmws-remove-2";p.mkdir()
+  (p/"ID").write_text("BMWS_REMOVE_R1\n");(p/"PHASE").write_text("COMPLETE\n")
+  (self.back/"cpl").rename(p/"cpl")
+  r=self.runmode();self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+  self.assertIn("AA_CREDENTIAL_SOURCE=BACKUP-1",r.stdout)
+  self.assertIn("CP_CREDENTIAL_SOURCE=BACKUP-2",r.stdout)
 if __name__=="__main__":unittest.main()
 

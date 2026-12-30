@@ -1,9 +1,11 @@
-BMWS Retrofit CIC - CLEAN DUAL R2 (FEJLESZTOI TESZT)
+BMWS Retrofit CIC - CLEAN DUAL R3 (FEJLESZTOI TESZT)
 Kizarolag CIC HIGH C1A, 2363004 DSP image.
 Nem stabil release. A CarPlay HMI egy uj, statikusan ellenorzott build.
-Csak a FULL REMOVE R1 mindket fazisa utan (REMOVE_RESULT=PASS).
+Meglevo telepites eseten csak a FULL REMOVE R1 mindket fazisa utan (REMOVE_RESULT=PASS). Tiszta CIC eseten nem kell korabbi telepites.
 A FULL REMOVE R1 utan visszaterulo HDD konyvtarakat a telepito archiválja (nem torli).
-Sajat, a CIC-en archives mentett AA es CP hitelesitofajlok szuksegesek.
+AA: AAHU.CRT + AAHU.KEY a pendrive gyokereben, vagy korabbi teljes mentesbol.
+CP: MFI/certificate.p7b + MFI/identity.pk8 a pendrive-on, vagy korabbi teljes mentesbol.
+A ket hitelesitopar kulon forrasbol is szarmazhat.
 Nem hoz vissza regi telefonparositast. Az automatikus csatlakozas ki van kapcsolva.
 Elokeszites: FAT32 tiszta pendrive gyokerbe kibontani.
 Windows: powershell -NoProfile -ExecutionPolicy Bypass -File E:\PREPARE.ps1

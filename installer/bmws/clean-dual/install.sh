@@ -53,33 +53,60 @@ clean_hmi() {
     done
     return 1
 }
-# Choose the newest completed full-remove archive, or a specific index from USB.
-credentials() {
-    read IDX < "$PKG/BACKUP.TXT" || return 1
-    if [ "$IDX" = AUTO ]; then
-        IDX=99
-        while [ "$IDX" -ge 1 ]; do
-            B="$HDD/bmws-remove-$IDX"
-            if dir "$B" && regular "$B/ID" && regular "$B/PHASE"; then
-                read BID < "$B/ID"; read PH < "$B/PHASE"
-                [ "$BID" = BMWS_REMOVE_R1 ] && [ "$PH" = COMPLETE ] && break
-            fi
-            IDX=$((IDX-1))
-        done
+# Resolve AA and CP identities independently. USB pairs are optional; the
+# complete archive is used per platform only if its own pair is present.
+pair_ok() { regular "$1" && [ -s "$1" ] && regular "$2" && [ -s "$2" ]; }
+complete_archive() {
+    dir "$1" && regular "$1/ID" && regular "$1/PHASE" || return 1
+    read BID < "$1/ID"; read PH < "$1/PHASE"
+    [ "$BID" = BMWS_REMOVE_R1 ] && [ "$PH" = COMPLETE ]
+}
+find_identity() {
+    PLATFORM="$1"
+    if [ "$PLATFORM" = AA ]; then
+        USB_CERT="$USB/AAHU.CRT"; USB_KEY="$USB/AAHU.KEY"
+    else
+        USB_CERT="$USB/MFI/certificate.p7b"; USB_KEY="$USB/MFI/identity.pk8"
     fi
-    case "$IDX" in ''|*[!0-9]*) return 1;; esac
-    [ "$IDX" -ge 1 ] && [ "$IDX" -le 99 ] || return 1
-    B="$HDD/bmws-remove-$IDX"
-    dir "$B" && regular "$B/ID" && regular "$B/PHASE" || return 1
-    read BID < "$B/ID"; read PH < "$B/PHASE"
-    [ "$BID" = BMWS_REMOVE_R1 ] && [ "$PH" = COMPLETE ] || return 1
-    echo "CREDENTIAL_BACKUP=$IDX"
-    for X in "$B/aap" "$B/cpl" "$B/cpl/mfi"; do
-        dir "$X" || { echo "CREDENTIAL_DIR_MISSING=$X"; return 1; }
+    if ! absent "$USB_CERT" || ! absent "$USB_KEY"; then
+        if [ "$PLATFORM" = CP ]; then dir "$USB/MFI" || return 1; fi
+        pair_ok "$USB_CERT" "$USB_KEY" || { echo "CREDENTIAL_USB_PAIR_INCOMPLETE=$PLATFORM"; return 1; }
+        CERT="$USB_CERT"; KEY="$USB_KEY"; SRC=USB
+        return 0
+    fi
+    if [ "$ARCHIVE_INDEX" = AUTO ]; then IDX=99; else IDX="$ARCHIVE_INDEX"; fi
+    while [ "$IDX" -ge 1 ]; do
+        B="$HDD/bmws-remove-$IDX"
+        if complete_archive "$B"; then
+            if [ "$PLATFORM" = AA ]; then
+                if dir "$B/aap" && pair_ok "$B/aap/hu.crt" "$B/aap/hu.key"; then
+                    CERT="$B/aap/hu.crt"; KEY="$B/aap/hu.key"; SRC="BACKUP-$IDX"; return 0
+                fi
+            else
+                if dir "$B/cpl" && dir "$B/cpl/mfi" && pair_ok "$B/cpl/mfi/certificate.p7b" "$B/cpl/mfi/identity.pk8"; then
+                    CERT="$B/cpl/mfi/certificate.p7b"; KEY="$B/cpl/mfi/identity.pk8"; SRC="BACKUP-$IDX"; return 0
+                fi
+            fi
+        fi
+        [ "$ARCHIVE_INDEX" = AUTO ] || break
+        IDX=$((IDX-1))
     done
-    for X in "$B/aap/hu.crt" "$B/aap/hu.key" "$B/cpl/mfi/certificate.p7b" "$B/cpl/mfi/identity.pk8"; do
-        regular "$X" && [ -s "$X" ] || { echo "CREDENTIAL_FILE_MISSING=$X"; return 1; }
-    done
+    echo "CREDENTIAL_PAIR_MISSING=$PLATFORM"
+    return 1
+}
+credentials() {
+    read ARCHIVE_INDEX < "$PKG/BACKUP.TXT" || return 1
+    case "$ARCHIVE_INDEX" in
+        AUTO) ;;
+        ''|*[!0-9]*) return 1;;
+        *) [ "$ARCHIVE_INDEX" -ge 1 ] && [ "$ARCHIVE_INDEX" -le 99 ] || return 1;;
+    esac
+    find_identity AA || return 1
+    AA_CERT="$CERT"; AA_KEY="$KEY"
+    echo "AA_CREDENTIAL_SOURCE=$SRC"
+    find_identity CP || return 1
+    CP_CERT="$CERT"; CP_KEY="$KEY"
+    echo "CP_CREDENTIAL_SOURCE=$SRC"
 }
 # Target sizes are generated from the exact host-verified payload.
 verify_payload() {
@@ -134,7 +161,7 @@ finish() {
 }
 case "$MODE" in CHECK|INSTALL) ;; *) die MODE;; esac
 dir "$PKG" && dir "$REG" && dir "$HDD" || die PATH
-echo INSTALLER_REV=R2
+echo INSTALLER_REV=R3
 # Flash registry must be clean. HDD remnants alone do not prove active projection.
 for X in "$REG/AAP" "$REG/CPL"; do absent "$X" || die "NOT_CLEAN:$X"; done
 for X in "$AA" "$CP"; do
@@ -147,7 +174,7 @@ for X in /mnt/hbuser/*/ro/Plugins/AAP /mnt/hbuser/*/ro/Plugins/CPL; do absent "$
 clean_hmi || die HMI_NOT_CLEAN
 echo HMI_CLEAN=PASS
 verify_payload || die PAYLOAD
-credentials || die COMPLETE_BACKUP_WITH_OWN_CREDENTIALS_REQUIRED
+credentials || die REQUIRED_CREDENTIAL_PAIR_MISSING
 size_is "$PKG/ENTROPY.BIN" 32 || die PREPARE_ENTROPY_REQUIRED
 STOCK="$FLASH/DSP/DM642/dvd_dm642.bin"
 size_is "$STOCK" 2363004 || die UNSUPPORTED_C1A_DSP
@@ -182,8 +209,8 @@ while [ "$I" -le 99 ]; do
 done
 [ "$I" -le 99 ] && mkdir "$TX" && chmod 700 "$TX" || die TX_CREATE
 DIRTY=1
-echo BMWS_CLEAN_R2 > "$TX/ID" && echo STAGING > "$TX/PHASE" && sync || die JOURNAL
-# Require the completed remove archive, idle HMI and clean flash again before
+echo BMWS_CLEAN_R3 > "$TX/ID" && echo STAGING > "$TX/PHASE" && sync || die JOURNAL
+# Require valid identity sources, idle HMI and clean flash again before
 # moving any residual HDD data. Preserve it privately in the transaction.
 clean_hmi || die HMI_CHANGED_BEFORE_ARCHIVE
 absent "$REG/AAP" && absent "$REG/CPL" || die REGISTRY_CHANGED_BEFORE_ARCHIVE
@@ -215,12 +242,12 @@ for F in rtl8821c_config.bin rtl8821c_fw.bin rtw8821c_fw.bin; do
     copy "$PKG/hdd/aap/radio/firmware/$F" "$AA/radio/firmware/$F" 644 || die "AA_FW:$F"
     copy "$PKG/hdd/cpl/fw/$F" "$CP/fw/$F" 644 || die "CP_FW:$F"
 done
-copy "$B/aap/hu.crt" "$AA/hu.crt" 600 && copy "$B/aap/hu.key" "$AA/hu.key" 600 || die AA_CREDENTIAL_COPY
+copy "$AA_CERT" "$AA/hu.crt" 600 && copy "$AA_KEY" "$AA/hu.key" 600 || die AA_CREDENTIAL_COPY
 copy "$PKG/ENTROPY.BIN" "$AA/radio/entropy.bin" 600 || die ENTROPY_COPY
 for F in cicaalive dspload auxsrc libcicplay.so; do copy "$PKG/hdd/cpl/$F" "$CP/$F" 755 || die "CP_COPY:$F"; done
 for F in CPPlugin.xml h264blob.bin autostart.off name.txt drive.txt buttons.txt maxfps.txt logs.on; do copy "$PKG/hdd/cpl/$F" "$CP/$F" 644 || die "CP_COPY:$F"; done
 for F in icon_104.png icon_156.png icon_256.png; do copy "$PKG/hdd/cpl/icons/$F" "$CP/icons/$F" 644 || die "CP_ICON:$F"; done
-for F in certificate.p7b identity.pk8; do copy "$B/cpl/mfi/$F" "$CP/mfi/$F" 600 || die CP_CREDENTIAL_COPY; done
+copy "$CP_CERT" "$CP/mfi/certificate.p7b" 600 && copy "$CP_KEY" "$CP/mfi/identity.pk8" 600 || die CP_CREDENTIAL_COPY
 echo FRESH_PAIRINGS=YES
 # Verify C1A image and blob; patch to dedicated app paths only.
 "$CP/dspload" image 2363004 && "$CP/dspload" blob "$CP/h264blob.bin" || die CP_DSP_CHECK
