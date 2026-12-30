@@ -37,6 +37,7 @@
 #include "cicaa_radio_api.h"
 #include "aa_radio_launcher.h"
 #include "aa_connection_policy.h"
+#include "aa_legacy_transport.h"
 #include "radio_boot_trace.h"
 #endif
 
@@ -77,6 +78,10 @@ int cicaa_auto_handoff_pending(void)
 {
     int p;pthread_mutex_lock(&g_start_lock);p=!g_busy&&g_auto_handoff&&!g_launch_uncertain;pthread_mutex_unlock(&g_start_lock);
     return p;
+}
+int cicaa_transport_state(void)
+{
+    return aa_legacy_transport_state(cicaa_session_evidence());
 }
 int cicaa_auto_admission_wait(void)
 {

@@ -133,3 +133,21 @@ tool and CI assert Android Auto / Apple CarPlay names. The verified R4
 CarPlay XML has additional pages compared to the current source XML;
 neither the smaller source XML nor a new CP binary is substituted by
 this AA transaction.
+
+## Native ELF compatibility against actual R4 binaries
+
+The matched build now restores the launch214 `cicaa_transport_state` export
+using the versioned session evidence, without asserting a successful link
+for invalid, idle or closing evidence. CI compares the actual five SH4 ELF
+artifacts against the symbol/loader metadata derived from the exact R4
+binaries (hash-bound to the existing baseline). New loader dependencies,
+relocations, dynamic tags, removed symbols and changed alignment,
+interpreter or ELF metadata fail the review. New imports are listed for
+provider review, not silently accepted as a runtime proof.
+
+The dc233221 artifact was inspected against the actual R4 package:
+no new library dependencies, relocations or dynamic tags. The backend
+introduced fchmod, mkstemp, rename, shm_unlink, unlink relative to its R4
+binary; four were already imported by the R4 radio pairing helper.
+The provider also added rename. The old backend export cicaa_transport_state
+was missing and is restored here. No vehicle runtime result is claimed.

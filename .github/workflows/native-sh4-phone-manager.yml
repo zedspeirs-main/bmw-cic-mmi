@@ -104,10 +104,18 @@ jobs:
           python3 tools/test_upgrade_r4_aa.py
           python3 tools/test_assemble_matched_aa_candidate.py
           python3 tools/test_prepare_r4_aa_upgrade.py
+          python3 tools/test_r4_native_abi.py
+          cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_legacy_transport.c -o /tmp/bmws-aa-legacy
+          /tmp/bmws-aa-legacy
           python3 tools/assemble_matched_aa_candidate.py --inputs candidate-inputs --commit "$(git rev-parse HEAD)" --out BMWS-AA-MATCHED-REVIEW.zip
+      - name: Compare actual ELF files against the working R4 ABI
+        run: |
+          python3 tools/check_r4_native_abi.py --review BMWS-AA-MATCHED-REVIEW.zip --commit "$(git rev-parse HEAD)" --out R4-NATIVE-ABI-REVIEW.json
       - uses: actions/upload-artifact@v4
         with:
           name: BMWS-AA-matched-review-not-for-installation
-          path: BMWS-AA-MATCHED-REVIEW.zip
+          path: |
+            BMWS-AA-MATCHED-REVIEW.zip
+            R4-NATIVE-ABI-REVIEW.json
           if-no-files-found: error
           retention-days: 7
