@@ -113,3 +113,15 @@ vehicle use. Host simulation covers successful upgrade, loaded-plugin
 refusal, explicit and automatic rollback, journal recovery, collision,
 unknown baseline and payload refusal. QNX mount behavior, atomic rename
 semantics, free space and target execution still require verification.
+
+The linker and review assembler share the required phone-manager export
+contract (including intent, admission wait and session evidence). The HMI
+must not silently fall back merely because those functions were hidden.
+
+`tools/prepare_r4_aa_upgrade.py` constructs a private staging-only BMWSUP
+ZIP from the exact clean R4 ZIP and same-commit review ZIP. It selects nine
+old and six new files by explicit allowlists and compares every digest
+against the baseline or review manifest. It never extracts or includes
+MFi credentials, paired devices, OEM firmware or USB autorun. The resulting
+input is not a release installer. The transaction now checks the actual
+backing-volume free space using the R4 df parser before disabling AA.

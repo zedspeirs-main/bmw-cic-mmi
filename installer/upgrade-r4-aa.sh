@@ -116,6 +116,97 @@ aa_unloaded() {
     done
     return 1
 }
+space_scan() {
+    DF_COUNT=0
+    DF_MATCH_LEN=0
+    DF_AMBIG=0
+    DF_MOUNT=; DF_FREE=; DF_DEV=
+    while read -r DDEV DTOTAL DUSED DFREE DCAP DMOUNT DEXTRA; do
+        case "$DTOTAL:$DUSED:$DFREE" in *[!0-9:]*) continue;; esac
+        case "$DTOTAL" in ''|0) continue;; esac
+        case "$DUSED" in '') continue;; esac
+        case "$DFREE" in '') continue;; esac
+        case "$DCAP" in *%) ;; *) continue;; esac
+        case "$DMOUNT" in /*) ;; *) continue;; esac
+        [ -z "$DEXTRA" ] || continue
+        DF_COUNT=$((DF_COUNT+1))
+        DF_ONLY_MOUNT="$DMOUNT"; DF_ONLY_FREE="$DFREE"; DF_ONLY_DEV="$DDEV"
+        DMOUNT=${DMOUNT%/}
+        [ -n "$DMOUNT" ] || continue
+        case "$SPACE_PATH" in "$DMOUNT"|"$DMOUNT"/*) ;; *) continue;; esac
+        MLEN=${#DMOUNT}
+        if [ "$MLEN" -gt "$DF_MATCH_LEN" ]; then
+            DF_MATCH_LEN="$MLEN"; DF_MOUNT="$DMOUNT"; DF_FREE="$DFREE"; DF_DEV="$DDEV"; DF_AMBIG=0
+        elif [ "$MLEN" -eq "$DF_MATCH_LEN" ]; then
+            [ "$DF_DEV:$DF_FREE" = "$DDEV:$DFREE" ] || DF_AMBIG=1
+        fi
+    done <<EOF
+$DF_INFO
+EOF
+    [ "$DF_AMBIG" = 0 ] || return 1
+    [ -n "$DF_MOUNT" ] && return 0
+    if [ "$1" = QUERY ] && [ "$DF_COUNT" = 1 ]; then
+        DF_MOUNT="$DF_ONLY_MOUNT"; DF_FREE="$DF_ONLY_FREE"; DF_DEV="$DF_ONLY_DEV"
+        return 0
+    fi
+    return 1
+}
+space_query() {
+    SPACE_PATH="$1"
+    if DF_INFO=$(df -k "$SPACE_PATH" 2>/dev/null) && space_scan QUERY; then
+        DF_METHOD=DF_K_PATH
+    elif DF_INFO=$(df "$SPACE_PATH" 2>/dev/null) && space_scan QUERY; then
+        DF_METHOD=DF_PATH
+    elif DF_INFO=$(df -k 2>/dev/null) && space_scan LIST; then
+        DF_METHOD=DF_K_LIST
+    elif DF_INFO=$(df 2>/dev/null) && space_scan LIST; then
+        DF_METHOD=DF_LIST
+    else
+        echo "SPACE_LOOKUP_FAILED=$SPACE_PATH"
+        echo DF_BEGIN
+        df -k 2>&1 || df 2>&1
+        echo DF_END
+        return 1
+    fi
+    echo "SPACE_SOURCE=$SPACE_PATH:$DF_METHOD:$DF_DEV:$DF_MOUNT"
+    echo "FREE_KB=$SPACE_PATH:$DF_FREE"
+    return 0
+}
+
+# Reserve space for verified copies before removing the live manifest.
+size_kb() {
+    regular "$1" || return 1
+    set -- $(ls -ld "$1" 2>/dev/null)
+    case "$5" in ''|*[!0-9]*) return 1;; esac
+    [ "$5" -le 8388608 ] || return 1
+    FILE_KB=$((($5+1023)/1024))
+}
+space_preflight() {
+    DATA="$1"; FLASH_NEED=128; HDD_NEED=1024
+    for N in $HMI_FILES; do
+        size_kb "$DATA/new/$N" || return 1
+        FLASH_NEED=$((FLASH_NEED+FILE_KB))
+        HDD_NEED=$((HDD_NEED+FILE_KB))
+        size_kb "$DATA/old/$N" || return 1
+        FLASH_NEED=$((FLASH_NEED+FILE_KB))
+    done
+    for N in AAPlugin.manifest $HMI_FILES CPPlugin.manifest CPPlugin.so libcicaa.launch214.so cic_radio_provider212 cic_radio_supervisor212 cic_radio_pair_ui213; do
+        size_kb "$DATA/old/$N" || return 1
+        HDD_NEED=$((HDD_NEED+FILE_KB))
+    done
+    for N in $RADIO_FILES; do
+        size_kb "$DATA/new/$N" || return 1
+        HDD_NEED=$((HDD_NEED+2*FILE_KB))
+    done
+    space_query "$FLASH" || return 1
+    [ "$DF_MOUNT" = "$FLASH" ] && [ "$DF_FREE" -ge "$FLASH_NEED" ] || return 1
+    FLASH_DEV="$DF_DEV"
+    space_query "$HDD" || return 1
+    case "$DF_MOUNT" in /|/fs|/fs/*|"$FLASH"|"$FLASH"/*) return 1;; esac
+    [ "$DF_DEV" != "$FLASH_DEV" ] && [ "$DF_FREE" -ge "$HDD_NEED" ] || return 1
+    echo "SPACE_REQUIRED_KB=FLASH:$FLASH_NEED HDD:$HDD_NEED"
+}
+
 stage() {
     valid_source "$PKG" && dir "$PKG/old" && dir "$PKG/new" || return 1
     aa_baseline "$PKG" && cp_unchanged "$PKG" && payload_ok "$PKG" && radio_paths_ok "$PKG" || return 1
@@ -171,6 +262,7 @@ if absent "$TX"; then
     valid_source "$PKG" && dir "$PKG/old" && dir "$PKG/new" || die PACKAGE
     aa_baseline "$PKG" && cp_unchanged "$PKG" || die BASELINE_MISMATCH
     payload_ok "$PKG" && radio_paths_ok "$PKG" || die PAYLOAD_OR_COLLISION
+    space_preflight "$PKG" || die INSUFFICIENT_OR_UNVERIFIED_SPACE
     idle || die PROJECTION_BUSY
     echo PREFLIGHT=PASS
     [ "$MODE" = INSTALL ] || exit 0
@@ -203,6 +295,7 @@ if [ "$MODE" = ROLLBACK ] || [ "$PH" = ROLLBACK_PENDING ] || [ "$PH" = ROLLBACK_
 fi
 case "$PH" in
     PREPARED)
+        space_preflight "$TX" || die INSUFFICIENT_OR_UNVERIFIED_SPACE
         idle || die PROJECTION_BUSY
         if ! absent "$AA/AAPlugin.manifest"; then
             aa_baseline "$TX" || die BASELINE_CHANGED

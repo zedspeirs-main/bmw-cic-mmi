@@ -57,6 +57,13 @@ exit 0
 """)
         for cmd in ("mount", "sync", "sleep"):
             self.mock(cmd, "exit 0\n")
+        self.mock("df", """free=100000
+[ ! -f "$TEST_ROOT/nospace" ] || free=1
+case "$*" in
+*flash*) echo "/dev/fs0p3 32768 30000 $free 91% $TEST_ROOT/flash";;
+*) echo "/dev/hd0 200000 100000 $free 50% $TEST_ROOT/hdd";;
+esac
+""")
         self.mock("mv", """case "$*" in
 *AAPlugin.so.bmws32-new*)
  if [ -f "$TEST_ROOT/fail" ]; then rm "$TEST_ROOT/fail"; exit 1; fi;;
@@ -130,6 +137,12 @@ exec /bin/mv "$@"
         (self.radio / RADIO[0]).write_bytes(b"unknown")
         self.assertIn("PAYLOAD_OR_COLLISION", self.invoke("INSTALL", 1))
         self.assertFalse(self.tx.exists())
+
+    def test_space_guard(self):
+        (self.root / "nospace").touch()
+        self.assertIn("INSUFFICIENT_OR_UNVERIFIED_SPACE", self.invoke("INSTALL", 1))
+        self.assertFalse(self.tx.exists())
+        self.assertTrue((self.aa / "AAPlugin.manifest").exists())
 
     def test_empty_payload(self):
         (self.pkg / "new" / HMI[0]).write_bytes(b"")

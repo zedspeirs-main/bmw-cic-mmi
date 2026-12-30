@@ -103,6 +103,7 @@ jobs:
           sh -n installer/upgrade-r4-aa.sh
           python3 tools/test_upgrade_r4_aa.py
           python3 tools/test_assemble_matched_aa_candidate.py
+          python3 tools/test_prepare_r4_aa_upgrade.py
           python3 tools/assemble_matched_aa_candidate.py --inputs candidate-inputs --commit "$(git rev-parse HEAD)" --out BMWS-AA-MATCHED-REVIEW.zip
       - uses: actions/upload-artifact@v4
         with:
