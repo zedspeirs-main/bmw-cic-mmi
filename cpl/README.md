@@ -316,3 +316,15 @@ Host tests: `sh cpl/tests/run_cpl_auto_policy_tests.sh`.
 CarPlay policy, Bluetooth, lease, claim and evidence tests plus the
 32-bit HMI declaration syntax check run in the CarPlay host CI workflow.
 These are not a QNX target build or in-car validation.
+
+
+### Cancelled automatic admission
+A refusal before CarPlay displays a picture (exact radio-busy or target-gone
+result) is not a successful phone connection. Automatic non-recovery starts
+now retain a bounded retry for the same eligible transport rather than
+setting the unplug gate. A disappeared target clears the retry; a new
+arrival is handled by the normal watcher. Thread creation no longer renews
+the 30-second admission deadline. A completed session, generic phone
+failure, explicit Disconnect, and manual/recovery starts retain the existing
+end-of-session policy. No active AA or CP session is preempted. This is
+host-tested policy and HMI syntax, not an iPhone or QNX runtime result.

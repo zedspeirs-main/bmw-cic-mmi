@@ -2323,12 +2323,12 @@ static void radio_retry_clear() {
     if (!g_auto_ready) return;
     pthread_mutex_lock(g_auto_mtx); cpl_retry_clear(&g_radio_retry); pthread_mutex_unlock(g_auto_mtx);
 }
-static void radio_retry_busy(int target) {
+static void radio_retry_busy(int target, const char* reason = "auto-open: projection busy, waiting up to 30s") {
     if (!g_auto_ready || g_ao_off || g_ao_need_unplug) return;
     pthread_mutex_lock(g_auto_mtx);
     int first = cpl_retry_busy(&g_radio_retry, target, (unsigned long)mono_ms());
     pthread_mutex_unlock(g_auto_mtx);
-    if (first) clog("auto-open: projection busy, waiting up to 30s");
+    if (first) clog(reason);
 }
 static int radio_retry_due(int target) {
     if (!g_auto_ready) return CPL_AUTO_NONE;
@@ -2352,6 +2352,7 @@ static void ao_done(int shown) {
     if (!g_ao_running) return;
     unlink(CPL_AUTO_MARK); g_ao_running = 0; g_ao_target = CPL_AUTO_NONE;
     g_ao_fails = shown ? 0 : g_ao_fails + 1;
+    radio_retry_clear();
     clog_val(shown ? "auto start ok" : "auto start without picture, in a row", g_ao_fails);
 }
 
@@ -2557,12 +2558,24 @@ static void* cp_poll_thread(void*) {
     if (media_started) dsp_release();
     g_ao_wait_media = 0;
     char rs[160]; snap(g_cp_result(), rs, sizeof rs);
-    if (str_eq(rs, CPL_MSG_RADIO_BUSY) || str_eq(rs, CPL_MSG_AUTO_TARGET_GONE))
-        ao_cancel("auto-open: target no longer eligible");
+    const int admission_result = str_eq(rs, CPL_MSG_RADIO_BUSY) ? CPL_START_RADIO_BUSY :
+        str_eq(rs, CPL_MSG_AUTO_TARGET_GONE) ? CPL_START_TARGET_GONE : -1;
+    const int target = g_ao_target;
+    const bool deferred = cpl_auto_admission_deferred(admission_result,
+        g_ao_running && !g_ao_recovery && !g_ao_off, g_session_shown, g_bye);
+    if (admission_result != -1) ao_cancel("auto-open: target no longer eligible");
     else ao_done(g_session_shown);
     status_show(app, rs[0] ? rs : snap(g_cp_status(), st, sizeof st));
     g_ao_last_end = mono_ms();
-    g_ao_need_unplug = 1;
+    // Never clear a Disconnect gate asserted concurrently by the HMI.
+    // Normal automatic admission started with this gate already open.
+    if (!deferred) g_ao_need_unplug = 1;
+    if (deferred) {
+        // The worker lost admission after the HMI had already accepted
+        // Connect. Keep the existing retry deadline, not a fresh 30 s
+        // on every race. The watcher still requires the exact target.
+        radio_retry_busy(target, "auto-open: deferred admission, waiting up to 30s");
+    } else radio_retry_clear();
     if (g_cp_usb_hung && g_cp_usb_hung()) {
         clog_val("USB hung in this session; reconnects so far", g_usb_agains);
         if (g_session_shown && !g_bye && g_usb_agains < CPL_USB_AGAIN_MAX) { g_usb_again_ms = g_ao_last_end; g_usb_again = 1; }
@@ -2641,13 +2654,18 @@ static int do_connect(void* app, int automatic) {
         ui(app, MODEL_STATUS, rc == CPL_START_ALREADY ? CPL_MSG_ALREADY_RUNNING :
             rc == CPL_START_RADIO_BUSY ? CPL_MSG_RADIO_BUSY :
             rc == CPL_START_TARGET_GONE ? CPL_MSG_AUTO_TARGET_GONE : CPL_MSG_START_ERROR);
-        if (automatic && rc == CPL_START_RADIO_BUSY && !g_ao_recovery)
-            radio_retry_busy(target);
+        if (cpl_auto_admission_deferred(rc, automatic && !g_ao_recovery, 0, g_bye))
+            radio_retry_busy(target, rc == CPL_START_RADIO_BUSY ?
+                "auto-open: projection busy, waiting up to 30s" :
+                "auto-open: target changed before admission, waiting up to 30s");
         else radio_retry_clear();
         if (automatic) ao_cancel("auto-open: cicplay_start refused");
         return 0;
     }
-    radio_retry_clear();
+    // A worker can lose its transport before it runs. Retain the
+    // original bounded retry window until display confirmation or a
+    // genuine session end, rather than resetting it at thread creation.
+    if (!automatic || g_ao_recovery) radio_retry_clear();
     g_ao_last_target = target;
     g_ao_wait_media = automatic && target == CPL_AUTO_WIFI;
     keys_install();
@@ -4221,6 +4239,7 @@ static void hmi_on_connect(void* app) {
 }
 static void hmi_on_disconnect(void* app) {
     g_bye = 1; g_usb_again = 0;
+    if (g_cp_polling) g_ao_need_unplug = 1;
     g_live_user=0; g_focus_left=0; g_cam_open=0; g_page_demand.reset();
     if (!g_cp_polling) {
         int target = g_ao_running ? g_ao_target :
@@ -4357,3 +4376,4 @@ extern "C" void cicplay_hmi_status(void* app, const char* en) {
     if (app) ui(app, MODEL_STATUS, en);
     else status_remember(en);
 }
+

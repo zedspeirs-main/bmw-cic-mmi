@@ -35,6 +35,16 @@ static inline int cpl_auto_matches(int requested, int observed)
     return (requested == CPL_AUTO_USB || requested == CPL_AUTO_WIFI) &&
            requested == observed;
 }
+/* A refused automatic admission is not a connected phone that must be
+ * unplugged. A real failure, manual session, explicit Disconnect, recovery
+ * job or previously displayed session retains the existing unplug gate.
+ * Use only exact backend results, never a generic failure/timeout. */
+static inline int cpl_auto_admission_deferred(int result, int automatic,
+                                              int shown, int user_stop)
+{
+    return automatic && !shown && !user_stop &&
+           (result == CPL_START_RADIO_BUSY || result == CPL_START_TARGET_GONE);
+}
 /* Watcher admission: preserve a new transport arrival while the old
  * session/route closes, but do not preempt a running session or retry
  * the same transport which the user just disconnected. */
@@ -71,3 +81,4 @@ static inline int cpl_auto_idle_revoke(int target, int phone_seen, int preferenc
            preference != CPL_WIRELESS_HANDOFF;
 }
 #endif
+
