@@ -13,6 +13,7 @@ from build_radio_process_sh4 import SOCKET_IMPORTS
 from check_cic_imports import info,audit
 from check_libcicaa_abi import profile,compare,WIRED,RADIO
 from field_abi_profile import inputs,add_args,candidate_audit
+from aa_candidate_api import PHONE_EXPORTS
 A=ROOT/"aa/src/libcicaa"
 AA=ROOT/"aa"
 PAIR={"cicaa_pair_begin","cicaa_pair_poll","cicaa_pair_confirm","cicaa_pair_cancel"}
@@ -39,7 +40,7 @@ def build(a):
         flags+=["-DCICAA_PHONE_MANAGER","-I"+str(ROOT/"cpl/src"),"-I"+str(ROOT/"cpl/src/radio_service")]
         names+=["aa_phone_manage"]
         store_sources=[ROOT/"cpl/src/radio_service/bt_pair_store.c"]
-        exports|={"cicaa_phone_snapshot_v1","cicaa_phone_change_v1","cicaa_phone_name_v1","cicaa_phone_display_v1","cicaa_phone_display_name_v1"}
+        exports|=PHONE_EXPORTS
     with tempfile.TemporaryDirectory() as td:
         t=Path(td)
         spec=importlib.util.spec_from_file_location("aa_sdk_build",AA/"tools/build.py")

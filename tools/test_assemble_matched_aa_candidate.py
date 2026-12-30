@@ -73,6 +73,17 @@ class AssembleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build()
 
+    def test_each_required_dynamic_api(self):
+        path = self.root / "aa-backend/abi-report.json"
+        original = json.loads(path.read_text())
+        for sym in sorted(PHONE_EXPORTS):
+            with self.subTest(symbol=sym):
+                r = dict(original, exports=[x for x in original["exports"] if x != sym])
+                path.write_text(json.dumps(r))
+                with self.assertRaisesRegex(ValueError, "backend API missing: " + sym):
+                    self.build()
+                self.assertFalse(self.out.exists())
+
     def test_mixed_source(self):
         (self.root / "radio-processes/SOURCE-COMMIT.txt").write_text("b" * 40)
         with self.assertRaisesRegex(ValueError, "mixed source"):

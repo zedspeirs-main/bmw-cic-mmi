@@ -18,11 +18,7 @@ RADIO = {
 }
 AA_FLASH = "/mnt/EFS_RO/Hmi/data/ro/Plugins/AAP/"
 AA_RADIO = "/mnt/hbdebug/aap/radio/"
-PHONE_EXPORTS = {
-    "cicaa_phone_snapshot_v1", "cicaa_phone_change_v1",
-    "cicaa_phone_name_v1", "cicaa_phone_display_v1",
-    "cicaa_phone_display_name_v1", "cicaa_start_auto_intent",
-}
+from aa_candidate_api import PHONE_EXPORTS
 
 
 def require(ok, message):
@@ -71,7 +67,8 @@ def assemble(inputs, output, commit, baseline):
     hmi, backend, radio = (reports[c] for c in COMPONENTS)
     require(hmi.get("phone_manager") is True and backend.get("phone_manager") is True,
             "not a matched phone-manager build")
-    require(PHONE_EXPORTS <= set(backend.get("exports", [])), "backend API missing")
+    missing = PHONE_EXPORTS - set(backend.get("exports", []))
+    require(not missing, "backend API missing: " + ", ".join(sorted(missing)))
     require(set(radio.get("programs", {})) == set(RADIO), "radio process set mismatch")
     rows = []
 
