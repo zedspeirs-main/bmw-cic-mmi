@@ -329,7 +329,19 @@ static bool transport_ready() {
 }
 static int start_selected(bool background) {
     g_aa_defer_media=0;
-    if(transport_mode()==1||!radio_paired())return g_aa_start();
+    if(transport_mode()==1||!radio_paired()){
+#ifdef AAP_MATCHED_PHONE_MANAGER
+        /* No AA bond does not mean that an attached iPhone belongs to AA.
+         * Use the matched backend's inventory-only wired admission; do not
+         * configure the radio or claim video before session evidence. */
+        if(background&&g_native_backend&&g_aa_start_intent&&g_aa_auto_wait&&g_aa_evidence){
+            int rc=g_aa_start_intent(0,1,1);
+            if(rc==0)g_aa_defer_media=1;
+            return rc;
+        }
+#endif
+        return g_aa_start();
+    }
     if(!transport_ready()||!g_native_backend)return -1;
     if(!g_aa_start_auto)return -1;
     static const char* const args[11]={
@@ -1248,7 +1260,11 @@ static int autoconnect_ready() {
     int retry=autoconnect_enabled();
 #ifdef AAP_EXPERIMENTAL_AUTO_TRANSPORT
     bool paired = radio_paired();
+#ifdef AAP_MATCHED_PHONE_MANAGER
+    if(g_aa_start_intent && g_aa_auto_wait && g_aa_evidence && g_aa_auto_wait())return 0;
+#else
     if(paired && transport_mode()==0 && g_aa_start_intent && g_aa_auto_wait && g_aa_evidence && g_aa_auto_wait())return 0;
+#endif
     if (paired && transport_mode()!=1 && !transport_ready()) return 0;
     bool handoff = paired && g_aa_handoff_pending && g_aa_handoff_pending();
 #ifdef AAP_COMPAT_HMI

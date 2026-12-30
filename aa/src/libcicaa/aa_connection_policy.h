@@ -40,7 +40,7 @@ static inline int aa_usb_inventory_flag(unsigned vid,unsigned pid,unsigned cls,u
  * Unknown/overflow and mere Apple vendor are not positive evidence. */
 static inline int aa_other_phone(int mode,int devices,int background)
 {
-    return background && mode==AA_MODE_AUTO && devices>=0 &&
+    return background && (mode==AA_MODE_AUTO || mode==AA_MODE_USB) && devices>=0 &&
            (devices&AA_DEVICE_IPHONE) && !(devices&AA_DEVICE_PHONE);
 }
 static inline int aa_connection_select(int mode,int devices)
@@ -91,3 +91,4 @@ static inline int aa_other_usb_due(struct aa_connection_switch *s,int mode,int d
     return (unsigned long)(now-s->first)>=500UL;
 }
 #endif
+

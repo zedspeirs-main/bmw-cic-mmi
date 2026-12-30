@@ -465,10 +465,13 @@ int cicaa_start_auto_intent(const char *const args[11],int mode,int background)
 {
     struct radio_request *r;int rc;
     if(mode<AA_MODE_AUTO||mode>AA_MODE_WIRELESS||(background!=0&&background!=1))return -1;
-    if(mode==AA_MODE_USB)return cicaa_start();
+    if(mode==AA_MODE_USB&&!background)return cicaa_start();
     r=calloc(1,sizeof(*r));if(!r)return -1;
-    if(aa_radio_launch_config_init(&r->config,args)){free(r);return -1;}
-    r->provider=1;r->automatic=1;r->mode=mode;r->background=background&&mode==AA_MODE_AUTO;
+    /* Background wired-only admission needs inventory evidence, but no
+     * Bluetooth bond, radio helper, or radio configuration. Its worker can
+     * select only USB or WAIT; the provider is never opened in this mode. */
+    if(mode!=AA_MODE_USB&&aa_radio_launch_config_init(&r->config,args)){free(r);return -1;}
+    r->provider=1;r->automatic=1;r->mode=mode;r->background=background&&mode!=AA_MODE_WIRELESS;
     r->source=r->control=r->projection=r->entropy=-1;
     rc=start_worker(r);if(rc)free(r);
     return rc;
@@ -493,3 +496,4 @@ const char *cicaa_result(void) { return g_result; }
 int cicaa_busy(void) {
     int busy;pthread_mutex_lock(&g_start_lock);busy=g_busy;pthread_mutex_unlock(&g_start_lock);return busy;
 }
+

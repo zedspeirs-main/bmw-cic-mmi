@@ -38,12 +38,19 @@ int main(void)
     for(int mode=0;mode<=2;++mode)
         for(int devices=-1;devices<=7;++devices)
             for(int background=0;background<=1;++background){
-                int yield=background && mode==AA_MODE_AUTO && devices>=0 &&
+                int yield=background && (mode==AA_MODE_AUTO || mode==AA_MODE_USB) && devices>=0 &&
                     (devices&AA_DEVICE_IPHONE) && !(devices&AA_DEVICE_PHONE);
                 assert(aa_other_phone(mode,devices,background)==yield);
                 assert(aa_connection_select_intent(mode,devices,background)==
                     (yield?AA_PATH_WAIT:aa_connection_select(mode,devices)));
             }
+    /* Wired background discovery must not monopolize an iPhone simply
+     * because the AA pairing store is empty or USB-only was configured. */
+    assert(aa_connection_select_intent(AA_MODE_USB,AA_DEVICE_IPHONE,1)==AA_PATH_WAIT);
+    assert(aa_connection_select_intent(AA_MODE_USB,AA_DEVICE_IPHONE,0)==AA_PATH_USB);
+    assert(aa_connection_select_intent(AA_MODE_USB,AA_DEVICE_IPHONE|AA_DEVICE_PHONE,1)==AA_PATH_USB);
+    assert(aa_connection_select_intent(AA_MODE_USB,AA_DEVICE_UNKNOWN,1)==AA_PATH_USB);
+    assert(aa_connection_select_intent(AA_MODE_USB,AA_DEVICE_RADIO,1)==AA_PATH_USB);
     struct aa_connection_switch o={0,0};
     int iphone=AA_DEVICE_IPHONE|AA_DEVICE_RADIO;
     assert(!aa_other_usb_due(&o,AA_MODE_AUTO,iphone,1,1,100));
@@ -70,3 +77,4 @@ int main(void)
     puts("AA transport selection, known USB identifiers, deferred background handoff and bounded retry: PASS");
     return 0;
 }
+

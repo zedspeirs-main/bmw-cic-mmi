@@ -52,3 +52,15 @@ non-regular store paths. Known name metadata is cleaned best effort; stale name
 metadata for a newly enrolled peer is discarded before enrolment. If revocation
 succeeds but selector removal fails, the operation reports failure and must be
 retried; it does not restore revoked bonds.
+
+## Background USB admission
+The matched experimental HMI uses the intent-aware AA backend for automatic
+wired-only discovery (including when there are no saved AA bonds). It does
+not configure the Bluetooth provider or require a bond to discover a wired
+Android phone. With a positively identified iPhone and no Android candidate
+it yields the common projection claim for the existing bounded retry interval,
+rather than running the legacy wired search and preparing the DSP. A manual
+Connect remains a wired AA request. Unknown USB inventory still follows the
+legacy wired discovery path; this is not complete iPhone hotplug detection
+during an already running wired search. The DSP is deferred until the current
+AA session supplies screen-ready evidence. Both menus remain independent.
