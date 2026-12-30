@@ -15,7 +15,8 @@ int main(void)
     char *list[]={"pair","--list",lock,dir,NULL},
          *select[]={"pair","--select",lock,dir,"01:02:03:04:05:06",NULL},
          *forget[]={"pair","--forget",lock,dir,"01:02:03:04:05:06",NULL},
-         *automatic[]={"pair","--auto",lock,dir,NULL};
+         *automatic[]={"pair","--auto",lock,dir,NULL},
+         *reset[]={"pair","--reset-all",lock,dir,"CONFIRM",NULL};
     assert(mkdtemp(dir));snprintf(lock,sizeof lock,"%s/owner.lock",dir);
     assert(!bt_pair_store_enroll(dir,&a)&&!bt_pair_store_enroll(dir,&b));
     assert(!manage(5,select)&&bt_pair_store_target(dir,peer)==1&&!memcmp(peer,a.peer,6));
@@ -29,12 +30,16 @@ int main(void)
     assert(!manage(4,automatic));
     held=radio_lock_open_range(lock,0,2);assert(held>=0);
     pid=fork();assert(pid>=0);
-    if(!pid)_exit(manage(5,forget)==0?1:0);
+    if(!pid)_exit(manage(5,forget)!=0&&manage(5,reset)!=0?0:1);
     assert(waitpid(pid,&status,0)==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==0);
     assert(bt_pair_store_count(dir)==2);close(held);
     assert(!manage(5,forget)&&bt_pair_store_count(dir)==1);
     assert(bt_pair_store_target(dir,peer)==0&&!memcmp(peer,b.peer,6));
     forget[4]="02:02:03:04:05:06";assert(!manage(5,forget)&&bt_pair_store_count(dir)==0);
+    assert(!bt_pair_store_enroll(dir,&a)&&!bt_pair_store_enroll(dir,&b));
+    reset[4]="WRONG";assert(manage(5,reset)==2&&bt_pair_store_count(dir)==2);
+    reset[4]="CONFIRM";assert(!manage(5,reset)&&bt_pair_store_count(dir)==0);
+    assert(!manage(5,reset)); /* idempotent */
     assert(!unlink(lock)&&!rmdir(dir));
     puts("Phone management: exact list, persistent selection, removal, active lock and last phone PASS");
     return 0;

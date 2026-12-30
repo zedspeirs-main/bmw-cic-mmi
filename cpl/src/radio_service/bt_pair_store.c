@@ -121,6 +121,9 @@ static int store(const char *dir,const struct bt_pair_bond *b,int add)
     if(count==BT_PAIR_MAX_SAVED&&!exists)goto clear;
     rows[0]=*b;
     for(i=0;i<count;i++)if(memcmp(old[i].peer,b->peer,6))rows[n++]=old[i];
+    /* Orphan display metadata from a previous reset is never inherited by
+     * a newly enrolled MAC. Names do not affect authenticated admission. */
+    if(!exists)(void)bt_pair_store_set_name(dir,b->peer,NULL);
     rc=publish(dir,rows,n,count>0);
 clear:
     store_clear(old,sizeof old);store_clear(rows,sizeof rows);return rc;
@@ -331,3 +334,34 @@ clear:
     store_clear(rows,sizeof rows);return rc;
 }
 
+
+
+/* Reset is explicitly requested, unlike a normal read/mutation. Malformed
+ * contents can be removed, but a foreign/symlink/hardlinked file cannot.
+ * Revoke all bonds first; failure during later selector cleanup cannot
+ * leave an unintended automatic connection to an old enrolled phone. */
+static int reset_file_ok(const char *path, int *present)
+{
+    struct stat s;
+    *present=0;
+    if(lstat(path,&s))return errno==ENOENT?0:-1;
+    if(!name_trusted(&s))return -1;
+    *present=1;return 0;
+}
+int bt_pair_store_reset(const char *dir)
+{
+    struct bt_pair_bond rows[BT_PAIR_MAX_SAVED];
+    char bonds[512],pref[512];
+    int have_bonds,have_pref,n,i,rc=-1;
+    if(!path_ok(dir,bonds)||!pref_path(dir,pref))return -1;
+    if(reset_file_ok(bonds,&have_bonds)||reset_file_ok(pref,&have_pref))return -1;
+    n=load(dir,rows);
+    if(have_bonds&&unlink(bonds))goto done;
+    if(have_pref&&unlink(pref))goto done;
+    /* Known per-phone names are optional; leave unrecognized/unsafe
+     * metadata untouched. A new enrollment clears its own orphan name. */
+    for(i=0;i<n;i++)(void)bt_pair_store_set_name(dir,rows[i].peer,NULL);
+    rc=0;
+done:
+    store_clear(rows,sizeof rows);return rc;
+}

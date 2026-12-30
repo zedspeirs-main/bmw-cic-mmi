@@ -93,9 +93,10 @@ static int manage(int argc,char **argv)
     int lock=-1,n,mode,i,rc=1;
     const char *op=argv[1],*dir;
     int list=!strcmp(op,"--list"),automatic=!strcmp(op,"--auto"),
-        select=!strcmp(op,"--select"),forget=!strcmp(op,"--forget");
-    if((!list&&!automatic&&!select&&!forget)||
-       argc!=((select||forget)?5:4)||argv[2][0]!='/'||argv[3][0]!='/')return 2;
+        select=!strcmp(op,"--select"),forget=!strcmp(op,"--forget"),reset=!strcmp(op,"--reset-all");
+    if((!list&&!automatic&&!select&&!forget&&!reset)||
+       argc!=((select||forget||reset)?5:4)||argv[2][0]!='/'||argv[3][0]!='/')return 2;
+    if(reset&&strcmp(argv[4],"CONFIRM"))return 2;
     dir=argv[3];
     if((select||forget)&&bt_pair_store_parse_peer(argv[4],peer))return 2;
     lock=radio_lock_open_range(argv[2],0,2);
@@ -114,6 +115,8 @@ static int manage(int argc,char **argv)
         if(bt_pair_store_set_preference(dir,NULL))goto done;
     }else if(select){
         if(bt_pair_store_set_preference(dir,peer))goto done;
+    }else if(reset){
+        if(bt_pair_store_reset(dir))goto done;
     }else{
         int result=bt_pair_store_forget(dir,peer);
         if(result)goto done;
@@ -121,7 +124,7 @@ static int manage(int argc,char **argv)
     rc=0;
 done:
     close(lock);
-    if(rc)radio_diag(2,"Phone management failed. Existing bonds were not replaced.\n");
+    if(rc)radio_diag(2,"Phone management failed. Recheck saved-phone state.\n");
     return rc;
 }
 /* Owner-lock protected, bounded diagnostic. Never write peer IDs, link
@@ -155,7 +158,7 @@ int main(int argc,char **argv)
     struct stat s;
     memset(&action,0,sizeof(action));memset(&bond,0,sizeof(bond));
     if(argc>=2&&(!strcmp(argv[1],"--list")||!strcmp(argv[1],"--auto")||
-          !strcmp(argv[1],"--select")||!strcmp(argv[1],"--forget"))){
+          !strcmp(argv[1],"--select")||!strcmp(argv[1],"--forget")||!strcmp(argv[1],"--reset-all"))){
         if(!isatty(STDIN_FILENO)||!isatty(STDERR_FILENO))return 2;
         return manage(argc,argv);
     }

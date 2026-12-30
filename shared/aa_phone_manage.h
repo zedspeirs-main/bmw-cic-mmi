@@ -8,6 +8,7 @@
 #define AA_PHONE_SELECT 1
 #define AA_PHONE_AUTO 2
 #define AA_PHONE_FORGET 3
+#define AA_PHONE_RESET 4 /* explicit all-AA-bonds reset; no address */
 #define AA_PHONE_ERROR -1
 #define AA_PHONE_BUSY -2
 #define AA_PHONE_SELECTED -3

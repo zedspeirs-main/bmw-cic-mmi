@@ -57,6 +57,10 @@ static const AapText kAapTexts[] = {
  {{"Selected phone", "Selected phone", "Selected phone", "Selected phone", "Selected phone", "Selected phone", "Selected phone", "Kiválasztott telefon"}},
  {{"Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Set automatic before forgetting", "Előbb automatikus mód"}},
  {{"Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Phone change failed", "Módosítás sikertelen"}},
+ {{"Phone removal", "Phone removal", "Phone removal", "Phone removal", "Phone removal", "Phone removal", "Phone removal", "Telefonok törlése"}},
+ {{"Forget all phones", "Forget all phones", "Forget all phones", "Forget all phones", "Forget all phones", "Forget all phones", "Forget all phones", "Összes telefon törlése"}},
+ {{"Confirm delete all", "Confirm delete all", "Confirm delete all", "Confirm delete all", "Confirm delete all", "Confirm delete all", "Confirm delete all", "Minden telefon törlése?"}},
+ {{"All phones forgotten", "All phones forgotten", "All phones forgotten", "All phones forgotten", "All phones forgotten", "All phones forgotten", "All phones forgotten", "Minden telefon törölve"}},
  {{"Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Phone forgotten", "Telefon törölve"}},
  {{"Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Saved; press Connect", "Mentve; Csatlakozás"}},
 #endif

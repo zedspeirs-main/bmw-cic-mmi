@@ -68,3 +68,13 @@ friendly Bluetooth device-name display is implemented here.
 
 The CLI is for the matched future build, not the binaries in 0.2.16 or
 0.3.0-alpha. Do not copy just the executable over a deployed release.
+
+## Confirmed AA reset (2026-12-30)
+The matched experimental HMI now provides individual and all-phone deletion
+with separate, expiring confirmations. Its reset operates only in the AA
+private bond directory. Cached friendly names are displayed when available.
+The local-terminal maintenance helper additionally accepts
+`--reset-all LOCK_FILE BOND_DIR CONFIRM` (literal CONFIRM, local terminal only).
+Use the matched AA directory and shared radio lock, not the CarPlay directory.
+It refuses insecure paths and a busy lock, and allows recovery from malformed
+private bond content. Never perform this automatically during an upgrade.

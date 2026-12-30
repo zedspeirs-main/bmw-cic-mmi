@@ -5,14 +5,21 @@ to the existing six-row 0.2.x XML or previously installed binaries.
 
 Android Auto > Mentett telefonok (Saved phones):
 - Pair phone: adds or refreshes one authenticated Bluetooth bond. Up to eight.
-- The numbered address row cycles saved phones; * denotes explicit selection.
+- The numbered phone row cycles saved phones; * denotes explicit selection.
+  A cached friendly name and address suffix are shown when available; otherwise
+  the full address is shown.
 - Use this phone: remember a particular saved phone for subsequent connection.
 - Automatic phone selection: clear explicit preference, allow any saved phone.
-- Forget this phone: press twice within ten seconds, exact displayed address
-  only. Switch to automatic or another phone before forgetting the selected one.
+- Delete phones: open a separate deletion submenu.
+  - Forget this phone: press twice within ten seconds, exact displayed address
+    only. Switch to automatic or another phone before forgetting the selected one.
+  - Forget all phones: press twice within ten seconds. Clears AA bonds and
+    the preferred peer under the exclusive radio lock, including recoverable
+    malformed private stores. CarPlay is not affected.
+  - Back: cancel the pending confirmation and return to the saved-phone list.
 - Back: return to Android Auto; select Connect after an explicit change.
 
-Current labels use Bluetooth addresses, not friendly names. Logging as a
+Friendly names depend on available Bluetooth metadata. Logging as a
 main-page option is replaced only in the new experimental profile. Pairing can
 stop an existing AA session using the existing controlled teardown; all other
 management operations require an idle radio and must not force release a lock.
@@ -26,10 +33,10 @@ Build the backend with `tools/build_aa_backend_sh4.py --phone-manager` plus its
 existing audited field library inputs. The target files must be staged as one
 matched set, not mixed with any old installer:
 - new AAPlugin.so and AAPlugin.xml
-- radio/libcicaa.launch31.so (both versioned phone-management symbols required)
-- radio/cic_radio_provider31
-- radio/cic_radio_supervisor31
-- radio/cic_radio_pair_ui31 (requires --hmi and multi-phone enrollment)
+- radio/libcicaa.launch32.so (both versioned phone-management symbols required)
+- radio/cic_radio_provider32
+- radio/cic_radio_supervisor32
+- radio/cic_radio_pair_ui32 (requires --hmi and multi-phone enrollment)
 - preserve radio/bonds211, owner.lock, firmware and existing ready/auto markers.
 
 The new HMI and backend flags deliberately do not change defaults. Host tests
@@ -39,3 +46,9 @@ target runtime compatibility; target-native backend/provider/helper audit,
 installer transaction/rollback and in-car HMI validation remain required.
 The HMI's small synchronized storage operations have not been latency-tested
 on CIC. No changes to native vehicle safety displays or CarPlay connection policy.
+
+Reset is explicit, never triggered by installation. It refuses insecure or
+non-regular store paths. Known name metadata is cleaned best effort; stale name
+metadata for a newly enrolled peer is discarded before enrolment. If revocation
+succeeds but selector removal fails, the operation reports failure and must be
+retried; it does not restore revoked bonds.

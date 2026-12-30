@@ -9,7 +9,9 @@ on:
       - 'shared/**'
       - 'aa/src/libcicaa/aa_connection_policy.h'
       - 'aa/src/libcicaa/cicaa.c'
-      - 'aa/tests/test_aa_connection_policy.c'
+      - 'aa/src/libcicaa/aa_phone_manage.c'
+      - 'aa/src/plugin/**'
+      - 'aa/tests/**'
       - '.github/workflows/carplay-host.yml'
   pull_request:
     branches: [develop]
@@ -18,7 +20,9 @@ on:
       - 'shared/**'
       - 'aa/src/libcicaa/aa_connection_policy.h'
       - 'aa/src/libcicaa/cicaa.c'
-      - 'aa/tests/test_aa_connection_policy.c'
+      - 'aa/src/libcicaa/aa_phone_manage.c'
+      - 'aa/src/plugin/**'
+      - 'aa/tests/**'
       - '.github/workflows/carplay-host.yml'
 
 permissions:
@@ -46,6 +50,8 @@ jobs:
         run: |
           cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_connection_policy.c -o /tmp/aa-policy
           /tmp/aa-policy
+      - name: Run Android Auto phone-manager regression
+        run: sh aa/tests/run_phone_manage_tests.sh
       - name: Check 32-bit HMI declarations
         run: |
           g++ -m32 -D__QNX__ -std=gnu++98 -fno-exceptions -fno-rtti \

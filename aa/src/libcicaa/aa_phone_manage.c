@@ -48,13 +48,14 @@ int cicaa_phone_display_v1(unsigned char *out,unsigned len)
 int cicaa_phone_change_v1(int op,const unsigned char *peer,unsigned len)
 {
     int fd,rc;
-    if(op==AA_PHONE_AUTO){if(peer||len)return AA_PHONE_ERROR;}
+    if(op==AA_PHONE_AUTO||op==AA_PHONE_RESET){if(peer||len)return AA_PHONE_ERROR;}
     else if((op!=AA_PHONE_SELECT&&op!=AA_PHONE_FORGET)||!peer||len!=6)return AA_PHONE_ERROR;
     fd=radio_lock_open_range(AA_PHONE_LOCK,0,2);
     if(fd<0)return AA_PHONE_BUSY;
     if(op==AA_PHONE_FORGET){
         rc=bt_pair_store_forget(AA_PHONE_BONDS,peer);
-    }else rc=bt_pair_store_set_preference(AA_PHONE_BONDS,peer);
+    }else if(op==AA_PHONE_RESET)rc=bt_pair_store_reset(AA_PHONE_BONDS);
+    else rc=bt_pair_store_set_preference(AA_PHONE_BONDS,peer);
     close(fd);
     return rc;
 }
