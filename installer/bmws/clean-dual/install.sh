@@ -161,7 +161,7 @@ finish() {
 }
 case "$MODE" in CHECK|INSTALL) ;; *) die MODE;; esac
 dir "$PKG" && dir "$REG" && dir "$HDD" || die PATH
-echo INSTALLER_REV=R3
+echo INSTALLER_REV=R4
 # Flash registry must be clean. HDD remnants alone do not prove active projection.
 for X in "$REG/AAP" "$REG/CPL"; do absent "$X" || die "NOT_CLEAN:$X"; done
 for X in "$AA" "$CP"; do
@@ -180,23 +180,83 @@ STOCK="$FLASH/DSP/DM642/dvd_dm642.bin"
 size_is "$STOCK" 2363004 || die UNSUPPORTED_C1A_DSP
 # No link remapping or factory DSP writes during install.
 [ ! -L /usr/DSP/DM642/dvd_dm642.bin ] || die DSP_LINK_PRESENT
-space_ok() {
-    INFO=$(df "$1" 2>/dev/null) || return 1
-    while read DEV TOTAL USED FREE CAP MPOINT EXTRA; do
-        [ "$MPOINT" = "$1" ] || continue
-        case "$FREE" in ''|*[!0-9]*) return 1;; esac
-        echo "FREE_KB=$MPOINT:$FREE"
-        [ "$FREE" -ge "$2" ] && return 0
-        return 1
+# QNX can report the backing filesystem name rather than the queried directory.
+# Prefer df -k PATH (used by the upstream installer), then the older df PATH.
+# With an unfiltered listing accept only the deepest matching mount, never
+# an arbitrary disk or the virtual root. Preserve the actual free-space guard.
+space_scan() {
+    DF_COUNT=0
+    DF_MATCH_LEN=0
+    DF_AMBIG=0
+    DF_MOUNT=; DF_FREE=; DF_DEV=
+    while read -r DDEV DTOTAL DUSED DFREE DCAP DMOUNT DEXTRA; do
+        case "$DTOTAL:$DUSED:$DFREE" in *[!0-9:]*) continue;; esac
+        case "$DTOTAL" in ''|0) continue;; esac
+        case "$DUSED" in '') continue;; esac
+        case "$DFREE" in '') continue;; esac
+        case "$DCAP" in *%) ;; *) continue;; esac
+        case "$DMOUNT" in /*) ;; *) continue;; esac
+        [ -z "$DEXTRA" ] || continue
+        DF_COUNT=$((DF_COUNT+1))
+        DF_ONLY_MOUNT="$DMOUNT"; DF_ONLY_FREE="$DFREE"; DF_ONLY_DEV="$DDEV"
+        DMOUNT=${DMOUNT%/}
+        [ -n "$DMOUNT" ] || continue
+        case "$SPACE_PATH" in "$DMOUNT"|"$DMOUNT"/*) ;; *) continue;; esac
+        MLEN=${#DMOUNT}
+        if [ "$MLEN" -gt "$DF_MATCH_LEN" ]; then
+            DF_MATCH_LEN="$MLEN"; DF_MOUNT="$DMOUNT"; DF_FREE="$DFREE"; DF_DEV="$DDEV"; DF_AMBIG=0
+        elif [ "$MLEN" -eq "$DF_MATCH_LEN" ]; then
+            [ "$DF_DEV:$DF_FREE" = "$DDEV:$DFREE" ] || DF_AMBIG=1
+        fi
     done <<EOF
-$INFO
+$DF_INFO
 EOF
+    [ "$DF_AMBIG" = 0 ] || return 1
+    [ -n "$DF_MOUNT" ] && return 0
+    if [ "$1" = QUERY ] && [ "$DF_COUNT" = 1 ]; then
+        DF_MOUNT="$DF_ONLY_MOUNT"; DF_FREE="$DF_ONLY_FREE"; DF_DEV="$DF_ONLY_DEV"
+        return 0
+    fi
     return 1
 }
-# The two new plugin directories need about 140 KiB; leave NOR headroom.
-# HDD includes both patched DSP images and radio runtimes.
-space_ok "$FLASH" 300 || die FLASH_SPACE
-space_ok "$HDD" 24000 || die HDD_SPACE
+space_query() {
+    SPACE_PATH="$1"
+    if DF_INFO=$(df -k "$SPACE_PATH" 2>/dev/null) && space_scan QUERY; then
+        DF_METHOD=DF_K_PATH
+    elif DF_INFO=$(df "$SPACE_PATH" 2>/dev/null) && space_scan QUERY; then
+        DF_METHOD=DF_PATH
+    elif DF_INFO=$(df -k 2>/dev/null) && space_scan LIST; then
+        DF_METHOD=DF_K_LIST
+    elif DF_INFO=$(df 2>/dev/null) && space_scan LIST; then
+        DF_METHOD=DF_LIST
+    else
+        echo "SPACE_LOOKUP_FAILED=$SPACE_PATH"
+        echo DF_BEGIN
+        df -k 2>&1 || df 2>&1
+        echo DF_END
+        return 1
+    fi
+    echo "SPACE_SOURCE=$SPACE_PATH:$DF_METHOD:$DF_DEV:$DF_MOUNT"
+    echo "FREE_KB=$SPACE_PATH:$DF_FREE"
+    return 0
+}
+flash_space_ok() {
+    space_query "$FLASH" || die FLASH_SPACE_UNVERIFIED
+    [ "$DF_MOUNT" = "$FLASH" ] || die FLASH_MOUNT_UNEXPECTED
+    FLASH_DEV="$DF_DEV"
+    echo FLASH_REQUIRED_KB=300
+    [ "$DF_FREE" -ge 300 ] || die FLASH_SPACE
+}
+hdd_space_ok() {
+    space_query "$HDD" || die HDD_SPACE_UNVERIFIED
+    case "$DF_MOUNT" in /|/fs|/fs/*|"$FLASH"|"$FLASH"/*) die HDD_MOUNT_UNEXPECTED;; esac
+    [ "$DF_DEV" != "$FLASH_DEV" ] || die HDD_ON_FLASH
+    # Payload plus two patched DSP images is 10.82 MB; reserve ~13 MB extra.
+    echo HDD_REQUIRED_KB=24000
+    [ "$DF_FREE" -ge 24000 ] || die HDD_SPACE
+}
+flash_space_ok
+hdd_space_ok
 echo PREFLIGHT=PASS
 [ "$MODE" = INSTALL ] || exit 0
 trap 'finish $?' EXIT
@@ -209,7 +269,7 @@ while [ "$I" -le 99 ]; do
 done
 [ "$I" -le 99 ] && mkdir "$TX" && chmod 700 "$TX" || die TX_CREATE
 DIRTY=1
-echo BMWS_CLEAN_R3 > "$TX/ID" && echo STAGING > "$TX/PHASE" && sync || die JOURNAL
+echo BMWS_CLEAN_R4 > "$TX/ID" && echo STAGING > "$TX/PHASE" && sync || die JOURNAL
 # Require valid identity sources, idle HMI and clean flash again before
 # moving any residual HDD data. Preserve it privately in the transaction.
 clean_hmi || die HMI_CHANGED_BEFORE_ARCHIVE
@@ -257,7 +317,7 @@ echo DSP_IMAGES_READY=YES
 sync
 # Direct new files only; both manifests are published last.
 clean_hmi || die HMI_CHANGED_DURING_STAGE
-space_ok "$FLASH" 300 || die FLASH_SPACE
+flash_space_ok
 absent "$REG/AAP" && absent "$REG/CPL" || die REGISTRY_CHANGED
 flash_rw || die FLASH_RW
 mkdir "$REG/AAP" || die AA_FLASH_DIR

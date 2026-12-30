@@ -49,7 +49,7 @@ def build(rc1,r4,native,out):
     files={"BMWSCLEAN/"+k:v for k,v in p.items()}
     files.update(licenses)
     files["BMWSCLEAN/SIZES.TXT"]="".join(f"{len(v)} {k}\n" for k,v in sorted(p.items())).encode()
-    files["BMWSCLEAN/PROVENANCE.json"]=json.dumps({"rc1_sha256":RC1,"r4_sha256":R4,"native_artifact_sha256":NATIVE,"native_build":report,"target":"C1A DSP 2363004","runtime_verified":False,"payload_count":len(p),"installer_revision":"R3"},indent=2).encode()
+    files["BMWSCLEAN/PROVENANCE.json"]=json.dumps({"rc1_sha256":RC1,"r4_sha256":R4,"native_artifact_sha256":NATIVE,"native_build":report,"target":"C1A DSP 2363004","runtime_verified":False,"payload_count":len(p),"installer_revision":"R4"},indent=2).encode()
     for f in ("install.sh","BACKUP.TXT","ID"):
         files["BMWSCLEAN/"+f]=(HERE/f).read_bytes()
     for f in ("PREPARE.py","PREPARE.ps1","OLVASS_EL.txt"):

@@ -26,7 +26,31 @@ class Install(unittest.TestCase):
   self.exe("mount",'case "$*" in *-ur*|*"-u -r"*) [ -z "$RO_FAIL" ] || exit 1;; esac; exit 0')
   self.exe("sync","exit 0");self.exe("sleep","exit 0")
   self.exe("pidin",'if [ "$1" = arg ]; then echo procnto; [ -z "$BUSY" ] || echo cicaalive; else echo HmiMain; echo libAppFramework.A.so; [ -z "$MAPPED" ] || echo AAPlugin.so; fi; exit 0')
-  self.exe("df",'[ -z "$NO_SPACE" ] && FREE=50000 || FREE=1; echo "/dev/mock 60000 10000 $FREE 10% $1"')
+  self.exe("df",f'''[ "$1" != -k ] || {{ [ -z "$NO_K" ] || exit 1; shift; }}
+F="{self.flash}"; H="{self.hdd}"
+FF=1466; HF=50000
+[ -z "$NO_SPACE" ] || FF=1
+[ -z "$HDD_LOW" ] || HF=123
+case "$DF_MODE" in
+ alias) HM="{self.root}/mnt/hbmedia";;
+ parent|list) HM="{self.root}/mnt";;
+ wrong) HM="$F";;
+ usb) HM=/fs/usb0;;
+ *) HM="$H";;
+esac
+HD=/dev/hdd
+[ "$DF_MODE" != wrongdev ] || HD=/dev/flash
+if [ "$1" = "$F" ]; then echo "/dev/flash 32768 31302 $FF 95% $F"; exit 0; fi
+if [ "$1" = "$H" ]; then
+ case "$DF_MODE" in list|unknown) exit 1;; multi) echo "/dev/other 60000 10000 50000 10% {self.root}/mnt/else";; esac
+ [ "$DF_MODE" != malformed ] || {{ echo "garbage"; exit 0; }}
+ echo "$HD 60000 10000 $HF 10% $HM"; exit 0
+fi
+[ -z "$1" ] || exit 1
+echo "/dev/flash 32768 31302 $FF 95% $F"
+case "$DF_MODE" in unknown|malformed) echo "/dev/other 60000 10000 50000 10% {self.root}/mnt/hbdebug-other";; *)
+ echo "$HD 60000 10000 $HF 10% $HM";; esac
+''')
   self.exe("cp",'case "$2" in *CPPlugin.manifest) [ -z "$FLASH_FAIL" ] || exit 1;; esac; exec /bin/cp "$@"')
   source=(HERE/"install.sh").read_text().replace("PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/opt/bin:/mnt/EFS_RO/bin:/proc/boot",f"PATH={self.bin}:/usr/bin:/bin")
   source=source.replace("/mnt/",str(self.root)+"/mnt/").replace("/usr/DSP/",str(self.root)+"/usr/DSP/")
@@ -74,6 +98,28 @@ class Install(unittest.TestCase):
   self.assertEqual(self.runmode().returncode,0)
  def test_no_space(self):
   r=self.runmode(NO_SPACE="1");self.assertIn("FLASH_SPACE",r.stdout);self.assert_clean()
+ def test_hdd_alias_single_query(self):
+  r=self.runmode(DF_MODE="alias");self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn("DF_K_PATH:/dev/hdd:",r.stdout)
+ def test_hdd_parent_mount(self):
+  r=self.runmode(DF_MODE="parent");self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+ def test_df_full_listing_fallback(self):
+  r=self.runmode(DF_MODE="list");self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn("DF_K_LIST:/dev/hdd:",r.stdout)
+ def test_old_df_path(self):
+  r=self.runmode(NO_K="1",DF_MODE="alias");self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn("DF_PATH:/dev/hdd:",r.stdout)
+ def test_multiple_rows(self):
+  r=self.runmode(DF_MODE="multi");self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+ def test_hdd_low_space(self):
+  r=self.runmode(HDD_LOW="1");self.assertIn("ERROR=HDD_SPACE",r.stdout);self.assertIn("HDD_REQUIRED_KB=24000",r.stdout);self.assert_clean()
+ def test_unknown_hdd_mount(self):
+  r=self.runmode(DF_MODE="unknown");self.assertIn("ERROR=HDD_SPACE_UNVERIFIED",r.stdout);self.assertIn("DF_BEGIN",r.stdout);self.assert_clean()
+ def test_malformed_df(self):
+  r=self.runmode(DF_MODE="malformed");self.assertIn("ERROR=HDD_SPACE_UNVERIFIED",r.stdout);self.assert_clean()
+ def test_hdd_on_flash_mount(self):
+  r=self.runmode(DF_MODE="wrong");self.assertIn("ERROR=HDD_MOUNT_UNEXPECTED",r.stdout);self.assert_clean()
+ def test_hdd_on_usb(self):
+  r=self.runmode(DF_MODE="usb");self.assertIn("ERROR=HDD_MOUNT_UNEXPECTED",r.stdout);self.assert_clean()
+ def test_hdd_on_flash_device(self):
+  r=self.runmode(DF_MODE="wrongdev");self.assertIn("ERROR=HDD_ON_FLASH",r.stdout);self.assert_clean()
  def test_existing_plugin(self):
   (self.reg/"AAP").mkdir();(self.reg/"AAP/keep").write_text("existing");r=self.runmode();self.assertIn("NOT_CLEAN",r.stdout);self.assertEqual((self.reg/"AAP/keep").read_text(),"existing")
  def test_no_wrong_archive_selection(self):
@@ -84,7 +130,7 @@ class Install(unittest.TestCase):
  def test_residual_both_archived(self):
   self.residual("aap");self.residual("cpl")
   r=self.runmode();self.assertEqual(r.returncode,0,r.stdout+r.stderr)
-  self.assertIn("INSTALLER_REV=R3",r.stdout)
+  self.assertIn("INSTALLER_REV=R4",r.stdout)
   for app in ("aap","cpl"):
    self.assertEqual((self.hdd/f"bmws-clean-r1-1/residual-{app}/saved").read_bytes(),b"old data")
    self.assertFalse((self.hdd/app/"saved").exists())

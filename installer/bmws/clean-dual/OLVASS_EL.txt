@@ -1,4 +1,4 @@
-BMWS Retrofit CIC - CLEAN DUAL R3 (FEJLESZTOI TESZT)
+BMWS Retrofit CIC - CLEAN DUAL R4 (FEJLESZTOI TESZT)
 Kizarolag CIC HIGH C1A, 2363004 DSP image.
 Nem stabil release. A CarPlay HMI egy uj, statikusan ellenorzott build.
 Meglevo telepites eseten csak a FULL REMOVE R1 mindket fazisa utan (REMOVE_RESULT=PASS). Tiszta CIC eseten nem kell korabbi telepites.
@@ -15,3 +15,5 @@ Kizarolag allo autoban, stabil tapellatasnal, telefon es radio adapter kihuzva.
 A script siker eseten egyszer ujrainditja a CIC-t. Log: CICBOOT.TXT.
 Hiba eseten ne inditsd ujra az installert vakon. Kuldd el a logot.
 A korabbi FULL REMOVE mentest nem irja felul; nincs kulcs a ZIP-ben.
+
+R4: javitott QNX df hattertar-ellenorzes, valodi csatolasi pont es szabad hely naplozasa.
