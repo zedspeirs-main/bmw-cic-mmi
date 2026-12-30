@@ -8,7 +8,9 @@ BMWS CIC is the product name for the BMWS Retrofit project. Android Auto and
 Apple CarPlay are separate native CIC multimedia entries, not one renamed
 Android Auto plugin. The existing Bluetooth/Wi-Fi identifiers and on-device
 paths are deliberately unchanged to preserve installed bonds and rollback.
-The repository URL remains unchanged.
+The repository URL remains unchanged. The exact menu labels are
+**Android Auto** and **Apple CarPlay** (including the CarPlay main and
+projection page titles). The R4 installer already uses these labels.
 
 | Capability | Verified status |
 | --- | --- |
@@ -17,20 +19,25 @@ The repository URL remains unchanged.
 | Automatic AA connection / restart | Experimental; consistent cold-start behavior not yet demonstrated |
 | PDC and reverse screen return | Vehicle-tested successfully; HVAC return previously failed, 0.2.17 fix awaits vehicle confirmation |
 | Hungarian AA menu | Vehicle-tested |
-| Separate Apple CarPlay menu | Separate CPPlugin XML and HMI source exist; not present in the 0.2.17 AA installer |
+| Separate Apple CarPlay menu | Both entries confirmed visible on the clean R4 vehicle installation |
 | Wired / wireless Apple CarPlay | Upstream protocol source, experimental fork integration and passing host checks; no vehicle-validated BMWS CIC package |
 | Automatic platform selection | Passive USB handoff source and tests; wireless co-install uses opt-in preference, not automatic platform recognition |
 | Factory CIC / COMBOX audio | AA source-selection policy exists; actual COMBOX A2DP and HFP behavior not verified in the target car |
 | Factory BMW Bluetooth replacing USB Bluetooth | Not implemented or verified; the external radio is still used for wireless projection bootstrap |
-| Unified USB installer | Not delivered: current alpha packages update AA only |
+| Unified USB installer | Clean dual R4 personal test installer: both entries visible, wireless AA verified in vehicle; no general-purpose stable release |
 
-The latest separately distributed 0.2.17-alpha is an AA HMI-only update over
+The earlier separately distributed 0.2.17-alpha was an AA HMI-only update over
 0.2.16 with the older 0.2.14 radio and runtime. It does not install CPPlugin
 or change the menu XML. Both experimental SH4 HMI and CarPlay host regression
 workflows passed for commit ceae35e30bd0373ddeef4ccc4a09aea202736a3d.
 These checks do not establish native QNX CarPlay loading, complete runtime
 builds, or in-car functionality. Do not treat source-only work as an
-installable or supported feature.
+installable or supported feature. The later R4 personal test package is the
+known working dual-menu baseline (wireless AA confirmed; CarPlay projection
+not field-confirmed). The matched experimental AA SH4 review pipeline passed
+on dc233221; the in-place transaction remains host-tested only. The R4
+CarPlay runtime and its full menu description are preserved instead of
+substituting the smaller current source XML.
 
 Distribution under BMWS Retrofit must respect the retained component
 licences, including the AA component's PolyForm Noncommercial terms; the
@@ -97,3 +104,4 @@ Leave `MIC_OVER_MOST` set to match your car's microphone wiring (`aktiv` if the 
 
 Licences are per directory: `aa/LICENSE.md`, `cpl/LICENSE`, `com/c64avc/LICENSE`,
 `com/wireless/realtek/LICENCE.rtlwifi-firmware.txt`; `NOTICE` lists the third-party components.
+

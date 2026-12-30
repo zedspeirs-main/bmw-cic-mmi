@@ -31,12 +31,17 @@ class Upgrade(unittest.TestCase):
                   self.pkg / "new", self.bin):
             d.mkdir(parents=True)
         for directory, files in ((self.aa, ("AAPlugin.manifest", *HMI)),
-                                 (self.cp, ("CPPlugin.manifest", "CPPlugin.so")),
+                                 (self.cp, ("CPPlugin.manifest", "CPPlugin.so", "CPPlugin.xml")),
                                  (self.radio, OLD_RADIO)):
             for f in files:
                 data = ("old-" + f).encode()
                 (directory / f).write_bytes(data)
                 (self.pkg / "old" / f).write_bytes(data)
+        (self.hdd / "cpl").mkdir()
+        for src, dst in (("CPPlugin.hdd.xml", "CPPlugin.xml"), ("libcicplay.so", "libcicplay.so")):
+            data = ("old-" + src).encode()
+            (self.hdd / "cpl" / dst).write_bytes(data)
+            (self.pkg / "old" / src).write_bytes(data)
         for f in (*HMI, *RADIO):
             (self.pkg / "new" / f).write_bytes(("new-" + f).encode())
         (self.pkg / "ID").write_text("BMWS_R4_AA32\n")
@@ -93,10 +98,29 @@ exec /bin/mv "$@"
     def assert_baseline(self):
         for f in self.sentinels:
             self.assertEqual(f.read_bytes(), b"untouched")
-        for d, files in ((self.cp, ("CPPlugin.manifest", "CPPlugin.so")),
+        for d, files in ((self.cp, ("CPPlugin.manifest", "CPPlugin.so", "CPPlugin.xml")),
                          (self.radio, OLD_RADIO)):
             for f in files:
                 self.assertEqual((d / f).read_bytes(), (self.pkg / "old" / f).read_bytes())
+
+        for src, dst in (("CPPlugin.hdd.xml", "CPPlugin.xml"), ("libcicplay.so", "libcicplay.so")):
+            self.assertEqual((self.hdd / "cpl" / dst).read_bytes(), (self.pkg / "old" / src).read_bytes())
+
+    def test_cp_live_menu_changed(self):
+        for relative in ("CPPlugin.xml", "libcicplay.so"):
+            with self.subTest(file=relative):
+                path = self.hdd / "cpl" / relative
+                original = path.read_bytes()
+                path.write_bytes(b"unknown")
+                self.assertIn("BASELINE_MISMATCH", self.invoke("INSTALL", 1))
+                self.assertTrue((self.aa / "AAPlugin.manifest").exists())
+                path.write_bytes(original)
+
+    def test_cp_flash_changed_after_phase1(self):
+        self.invoke("INSTALL")
+        (self.cp / "CPPlugin.xml").write_bytes(b"unknown")
+        self.assertIn("CP_BASELINE_CHANGED", self.invoke("INSTALL", 1))
+        self.assertEqual((self.aa / "AAPlugin.so").read_bytes(), (self.pkg / "old" / "AAPlugin.so").read_bytes())
 
     def test_check_read_only(self):
         self.assertIn("PREFLIGHT=PASS", self.invoke("CHECK"))

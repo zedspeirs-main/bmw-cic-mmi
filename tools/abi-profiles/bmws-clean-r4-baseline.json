@@ -46,6 +46,10 @@
     "/mnt/hbdebug/cpl/libcicplay.so": {
       "sha256": "c434e8012da4b20ba2e9e799b7e2e5b23a9ce631c81a316dad79090a52847955",
       "size": 2449432
+    },
+    "/mnt/hbdebug/cpl/CPPlugin.xml": {
+      "sha256": "483cf441b120ce48cf37c5884076720623073af6469137fa440a9a2c0e3f3716",
+      "size": 6295
     }
   }
 }

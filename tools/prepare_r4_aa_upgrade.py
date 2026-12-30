@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import zipfile
+import xml.etree.ElementTree as ET
 
 from assemble_matched_aa_candidate import AA_FLASH, AA_RADIO, checked, require, sha
 
@@ -17,7 +18,9 @@ CP_FLASH = AA_FLASH.replace("/AAP/", "/CPL/")
 OLD = {
     **{AA_FLASH + n: "flash/AAP/" + n for n in
        ("AAPlugin.manifest", "AAPlugin.so", "AAPlugin.xml")},
-    **{CP_FLASH + n: "flash/CPL/" + n for n in ("CPPlugin.manifest", "CPPlugin.so")},
+    **{CP_FLASH + n: "flash/CPL/" + n for n in ("CPPlugin.manifest", "CPPlugin.so", "CPPlugin.xml")},
+    "/mnt/hbdebug/cpl/libcicplay.so": "hdd/cpl/libcicplay.so",
+    "/mnt/hbdebug/cpl/CPPlugin.xml": "hdd/cpl/CPPlugin.xml",
     **{AA_RADIO + n: "hdd/aap/radio/" + n for n in
        ("libcicaa.launch214.so", "cic_radio_provider212",
         "cic_radio_supervisor212", "cic_radio_pair_ui213")},
@@ -30,6 +33,17 @@ NEW = {
     AA_RADIO + "cic_radio_supervisor32": ("review/radio-processes/cic_radio_supervisor.experimental", 2),
     AA_RADIO + "cic_radio_pair_ui32": ("review/radio-processes/cic_radio_pair.experimental", 2),
 }
+
+
+def check_menu(data, label, page, terminal):
+    app = ET.fromstring(data).find("pluginApp")
+    require(app is not None and app.get("text") == label, "wrong menu label: " + label)
+    state = app.find(f"hmiStates/hmiState[@id='{page}']")
+    term = app.find(f"hmiStates/terminalUI[@id='{terminal}']")
+    require(state is not None and state.get("text") == label and term is not None,
+            "wrong menu page: " + label)
+    if label == "Apple CarPlay":
+        require(term.get("text") == label, "wrong Apple CarPlay terminal label")
 
 
 def member(z, name, limit=8 * 1024 * 1024):
@@ -59,7 +73,13 @@ def prepare(r4, review, output, commit, baseline):
             ref = baseline["files"][target]
             require(len(data) == ref["size"] and sha(data) == ref["sha256"],
                     "R4 baseline mismatch: " + target)
-            files["BMWSUP/old/" + target.rsplit("/", 1)[1]] = data
+            if target == AA_FLASH + "AAPlugin.xml":
+                check_menu(data, "Android Auto", 10, 210)
+            if target.endswith("/CPPlugin.xml"):
+                check_menu(data, "Apple CarPlay", 20, 410)
+            # HDD copy has a different archive name; do not shadow the flash reference.
+            name = "CPPlugin.hdd.xml" if target == "/mnt/hbdebug/cpl/CPPlugin.xml" else target.rsplit("/", 1)[1]
+            files["BMWSUP/old/" + name] = data
         for row in rows:
             target = row["planned_target"]
             name, kind = NEW[target]
@@ -69,6 +89,8 @@ def prepare(r4, review, output, commit, baseline):
                     "review digest mismatch: " + target)
             if kind is not None:
                 checked(data, row, kind)
+            if target == AA_FLASH + "AAPlugin.xml":
+                check_menu(data, "Android Auto", 10, 210)
             files["BMWSUP/new/" + target.rsplit("/", 1)[1]] = data
     files["BMWSUP/ID"] = b"BMWS_R4_AA32\n"
     files["BMWSUP/SOURCE-COMMIT.txt"] = (commit + "\n").encode()

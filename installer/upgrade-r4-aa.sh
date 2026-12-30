@@ -84,7 +84,10 @@ hmi_known() {
 }
 cp_unchanged() {
     same "$1/old/CPPlugin.manifest" "$CP/CPPlugin.manifest" &&
-        same "$1/old/CPPlugin.so" "$CP/CPPlugin.so"
+        same "$1/old/CPPlugin.so" "$CP/CPPlugin.so" &&
+        same "$1/old/CPPlugin.xml" "$CP/CPPlugin.xml" &&
+        same "$1/old/CPPlugin.hdd.xml" "$HDD/cpl/CPPlugin.xml" &&
+        same "$1/old/libcicplay.so" "$HDD/cpl/libcicplay.so"
 }
 aa_baseline() {
     for F in AAPlugin.manifest $HMI_FILES; do
@@ -190,7 +193,7 @@ space_preflight() {
         size_kb "$DATA/old/$N" || return 1
         FLASH_NEED=$((FLASH_NEED+FILE_KB))
     done
-    for N in AAPlugin.manifest $HMI_FILES CPPlugin.manifest CPPlugin.so libcicaa.launch214.so cic_radio_provider212 cic_radio_supervisor212 cic_radio_pair_ui213; do
+    for N in AAPlugin.manifest $HMI_FILES CPPlugin.manifest CPPlugin.so CPPlugin.xml CPPlugin.hdd.xml libcicplay.so libcicaa.launch214.so cic_radio_provider212 cic_radio_supervisor212 cic_radio_pair_ui213; do
         size_kb "$DATA/old/$N" || return 1
         HDD_NEED=$((HDD_NEED+FILE_KB))
     done
@@ -212,7 +215,7 @@ stage() {
     aa_baseline "$PKG" && cp_unchanged "$PKG" && payload_ok "$PKG" && radio_paths_ok "$PKG" || return 1
     absent "$STAGE" && mkdir "$STAGE" && chmod 700 "$STAGE" || return 1
     mkdir "$STAGE/old" "$STAGE/new" || return 1
-    for F in AAPlugin.manifest $HMI_FILES CPPlugin.manifest CPPlugin.so libcicaa.launch214.so cic_radio_provider212 cic_radio_supervisor212 cic_radio_pair_ui213; do
+    for F in AAPlugin.manifest $HMI_FILES CPPlugin.manifest CPPlugin.so CPPlugin.xml CPPlugin.hdd.xml libcicplay.so libcicaa.launch214.so cic_radio_provider212 cic_radio_supervisor212 cic_radio_pair_ui213; do
         copy_new "$PKG/old/$F" "$STAGE/old/$F" 600 || return 1
     done
     for F in $HMI_FILES $RADIO_FILES; do
