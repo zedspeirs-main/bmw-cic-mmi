@@ -15,6 +15,7 @@ on:
       - 'shared/**'
       - 'supervisor/**'
       - 'tools/**'
+      - 'installer/**'
       - '.github/workflows/native-sh4-phone-manager.yml'
 permissions:
   contents: read
@@ -37,11 +38,12 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+      - name: Trust only this runner checkout
+        # Container root and checkout owner differ, including the HMI job.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Fetch pinned sources
         if: matrix.component != 'aa-hmi'
         run: |
-          # Container root and checkout owner differ. Trust only this runner's checkout.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule update --init --depth 1 aa/third_party/mbedtls
           if [ "${{ matrix.component }}" = radio-processes ]; then
             git submodule update --init --depth 1 cpl/third_party/lwip
@@ -98,6 +100,8 @@ jobs:
           path: candidate-inputs/radio-processes
       - name: Verify same-commit candidate and assemble review bundle
         run: |
+          sh -n installer/upgrade-r4-aa.sh
+          python3 tools/test_upgrade_r4_aa.py
           python3 tools/test_assemble_matched_aa_candidate.py
           python3 tools/assemble_matched_aa_candidate.py --inputs candidate-inputs --commit "$(git rev-parse HEAD)" --out BMWS-AA-MATCHED-REVIEW.zip
       - uses: actions/upload-artifact@v4

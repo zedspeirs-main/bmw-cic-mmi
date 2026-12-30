@@ -90,3 +90,26 @@ no stock firmware and no CarPlay replacement binary. New native CarPlay
 source changes require a separate native build. No existing R4 file is
 modified by this workflow. The target ABI and transaction/rollback
 implementation must be verified before an in-car upgrade ZIP is produced.
+
+## R4 in-place upgrade transaction (source only)
+
+`installer/upgrade-r4-aa.sh` implements CHECK, INSTALL and ROLLBACK for
+a future private, matched AA update. It expects a BMWSUP directory with an
+ID (BMWS_R4_AA32), SOURCE-COMMIT.txt, exact old R4 AA/CP manifest and
+binary references, and the six new AA targets under new/. This directory
+is not part of the review bundle. No credentials enter the update.
+Phase one persists copies on the HDD and disables the AA manifest; after
+a reboot the next invocation verifies that HmiMain has unloaded AA and
+no projection process is running. Phase two stages new versioned radio
+files, replaces only the AA XML and plugin, and restores the original
+AA manifest last. CP is compared but not changed. The new radio files
+are retained on rollback; old radio files, settings and bonds are
+preserved. An interrupted or uncertain transaction fails closed, and
+rollback intent persists across reboot. A stale partial staging
+directory requires review rather than automatic deletion.
+
+The script has no USB autorun or reboot wrapper and is not released for
+vehicle use. Host simulation covers successful upgrade, loaded-plugin
+refusal, explicit and automatic rollback, journal recovery, collision,
+unknown baseline and payload refusal. QNX mount behavior, atomic rename
+semantics, free space and target execution still require verification.
