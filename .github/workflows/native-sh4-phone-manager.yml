@@ -105,6 +105,7 @@ jobs:
           python3 tools/test_assemble_matched_aa_candidate.py
           python3 tools/test_prepare_r4_aa_upgrade.py
           python3 tools/test_r4_native_abi.py
+          python3 tools/test_r4_aa_preflight.py
           cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_legacy_transport.c -o /tmp/bmws-aa-legacy
           /tmp/bmws-aa-legacy
           python3 tools/assemble_matched_aa_candidate.py --inputs candidate-inputs --commit "$(git rev-parse HEAD)" --out BMWS-AA-MATCHED-REVIEW.zip

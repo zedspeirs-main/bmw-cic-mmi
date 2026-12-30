@@ -151,3 +151,14 @@ introduced fchmod, mkstemp, rename, shm_unlink, unlink relative to its R4
 binary; four were already imported by the R4 radio pairing helper.
 The provider also added rename. The old backend export cicaa_transport_state
 was missing and is restored here. No vehicle runtime result is claimed.
+
+## One-shot target preflight USB
+
+`tools/build_r4_aa_preflight.py` combines the verified R4 package and actual
+matched review into one private CHECK-only USB ZIP. The encoder is the existing
+`aa/tools/encdec_sh.py`. The wrapper cannot request install or reboot; it
+compares twelve R4 files and captures only the six named runtime providers
+to ABIOUT, recording aliases and distinct copies. It writes only to the USB.
+The host simulation covers success, missing providers, modified R4 and
+repeat-run refusal, including byte-for-byte unchanged simulated CIC storage.
+This captures the missing target ABI information before any flash update.
