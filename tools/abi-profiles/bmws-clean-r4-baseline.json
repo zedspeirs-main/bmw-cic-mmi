@@ -1,0 +1,55 @@
+{
+  "profile": "BMWS_CLEAN_R4",
+  "target": "CIC HIGH C1A SH4LE DSP 2363004",
+  "source": "Vehicle-tested clean R4 package; stock files and private credentials excluded",
+  "files": {
+    "/mnt/EFS_RO/Hmi/data/ro/Plugins/AAP/AAPlugin.manifest": {
+      "sha256": "36dd545c4f91de527627649b39561b39e246fc537637608088d004629f90601e",
+      "size": 519
+    },
+    "/mnt/EFS_RO/Hmi/data/ro/Plugins/AAP/AAPlugin.so": {
+      "sha256": "5d4ba8dae74d34b307ebc93f36f59b6e88db24e01b02ae98c45bbaac21ead002",
+      "size": 99576
+    },
+    "/mnt/EFS_RO/Hmi/data/ro/Plugins/AAP/AAPlugin.xml": {
+      "sha256": "62bf53069d7fb526aac5cee3ce8a3a94d4f94dfe2789c6a245db732ed85fc0ab",
+      "size": 1777
+    },
+    "/mnt/EFS_RO/Hmi/data/ro/Plugins/CPL/CPPlugin.manifest": {
+      "sha256": "52932866931d04aac3dca7cb59695dc020d5f214b95c1277026fada3b6b062ef",
+      "size": 521
+    },
+    "/mnt/EFS_RO/Hmi/data/ro/Plugins/CPL/CPPlugin.so": {
+      "sha256": "d61d211e67254e9f5bd4232f722983a7a4cb9a3cf0f27a72275f7bf0a99a5c56",
+      "size": 31376
+    },
+    "/mnt/EFS_RO/Hmi/data/ro/Plugins/CPL/CPPlugin.xml": {
+      "sha256": "483cf441b120ce48cf37c5884076720623073af6469137fa440a9a2c0e3f3716",
+      "size": 6295
+    },
+    "/mnt/hbdebug/aap/radio/libcicaa.launch214.so": {
+      "sha256": "b04d1da139b3360c74f6a9f8669c1440be390f7f5b4f6a912a9244e5e094f8a3",
+      "size": 242368
+    },
+    "/mnt/hbdebug/aap/radio/cic_radio_pair_ui213": {
+      "sha256": "176209df26f9cb2272a747589303eb6235f49e820ff840e9f94e14900318b44d",
+      "size": 42380
+    },
+    "/mnt/hbdebug/aap/radio/cic_radio_provider212": {
+      "sha256": "356001af348966b2686d411f8a292e0e01bf3494b5b52a90e37b83b30468e094",
+      "size": 330184
+    },
+    "/mnt/hbdebug/aap/radio/cic_radio_supervisor212": {
+      "sha256": "4279202b3a828dd81ffdadb0df96f949fbeab388df1b4d223e9311d99e156be6",
+      "size": 30344
+    },
+    "/mnt/hbdebug/cpl/libcicplay.so": {
+      "sha256": "c434e8012da4b20ba2e9e799b7e2e5b23a9ce631c81a316dad79090a52847955",
+      "size": 2449432
+    },
+    "/mnt/hbdebug/cpl/CPPlugin.xml": {
+      "sha256": "483cf441b120ce48cf37c5884076720623073af6469137fa440a9a2c0e3f3716",
+      "size": 6295
+    }
+  }
+}

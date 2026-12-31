@@ -34,6 +34,7 @@
  * builds on a host.
  */
 #include "usb_qnx.h"
+#include "../../../shared/projection_usb_evidence.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -60,7 +61,7 @@
 /* What auto-open may start for: CarPlay-capable iPhones (0x12a8 = iPhone 5 and later,
  * 0x12ac = iPhone). The rest of 0x12xx (iPod, iPad, TV, Watch, DFU/recovery) is left to
  * the Connect button, which takes IS_PHONE. */
-#define IS_IPHONE(vid, pid) ((vid) == CP_USB_APPLE_VENDOR && ((pid) == 0x12a8 || (pid) == 0x12ac))
+#define IS_IPHONE(vid, pid) mmi_usb_known_iphone((vid),(pid))
 #define MAX_INST 32
 #define CTL_TIMEOUT_MS 2000
 #define OUT_TIMEOUT_MS 5000

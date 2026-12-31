@@ -1,0 +1,58 @@
+name: CarPlay host regression checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/carplay-radio-lease]
+    paths:
+      - 'cpl/**'
+      - 'shared/**'
+      - 'aa/src/libcicaa/aa_connection_policy.h'
+      - 'aa/src/libcicaa/cicaa.c'
+      - 'aa/src/libcicaa/aa_phone_manage.c'
+      - 'aa/src/plugin/**'
+      - 'aa/tests/**'
+      - '.github/workflows/carplay-host.yml'
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'cpl/**'
+      - 'shared/**'
+      - 'aa/src/libcicaa/aa_connection_policy.h'
+      - 'aa/src/libcicaa/cicaa.c'
+      - 'aa/src/libcicaa/aa_phone_manage.c'
+      - 'aa/src/plugin/**'
+      - 'aa/tests/**'
+      - '.github/workflows/carplay-host.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  carplay-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Materialize pinned CarPlay test dependencies
+        run: |
+          git submodule update --init --depth 1 cpl/third_party/lwip cpl/third_party/faad2 cpl/third_party/monocypher
+      - name: Run CarPlay policy and cooperative ownership tests
+        run: |
+          set -eu
+          for script in cpl/tests/run_*tests.sh; do
+            sh "$script"
+          done
+      - name: Run Android Auto admission policy regression
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_connection_policy.c -o /tmp/aa-policy
+          /tmp/aa-policy
+      - name: Run Android Auto phone-manager regression
+        run: sh aa/tests/run_phone_manage_tests.sh
+      - name: Check 32-bit HMI declarations
+        run: |
+          g++ -m32 -D__QNX__ -std=gnu++98 -fno-exceptions -fno-rtti \
+              -fsyntax-only -I cpl/src/plugin -I cpl/src/cic cpl/src/plugin/cpl_hmi.cpp

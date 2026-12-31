@@ -413,9 +413,10 @@ size_t bt_sdp_client_build_iap2_req(uint16_t tid, uint8_t *out, size_t out_cap)
 }
 
 /* Recursively scans SDP Data Elements for DES { UUID16(0x0003), uint8(ch) }. */
-static int scan_rfcomm_ch(const uint8_t *p, size_t len)
+static int scan_rfcomm_ch(const uint8_t *p, size_t len, unsigned depth)
 {
     size_t i = 0;
+    if (depth > 8u) return -1;
     while (i < len) {
         uint8_t hdr = p[i++];
         uint8_t type = hdr >> 3;
@@ -442,7 +443,7 @@ static int scan_rfcomm_ch(const uint8_t *p, size_t len)
                    p[i + 3];
             i += 4;
         }
-        if (i + elen > len)
+        if (elen > len - i)
             return -1;
 
         /* DES (type 6): check if it is { UUID16(0x0003), uint8(ch) } or recurse. */
@@ -452,7 +453,7 @@ static int scan_rfcomm_ch(const uint8_t *p, size_t len)
                 if (ch >= 1 && ch <= 30)
                     return ch;
             }
-            int nested = scan_rfcomm_ch(p + i, elen);
+            int nested = scan_rfcomm_ch(p + i, elen, depth + 1u);
             if (nested > 0)
                 return nested;
         }
@@ -471,5 +472,169 @@ int bt_sdp_client_parse_rfcomm_ch(const uint8_t *rsp, size_t rsp_len)
     uint16_t list_bytes = get_be16(rsp + 5);
     if ((size_t)list_bytes + 2u > plen)
         return -1;
-    return scan_rfcomm_ch(rsp + 7, list_bytes);
+    return scan_rfcomm_ch(rsp + 7, list_bytes, 0);
+}
+
+/* ---- Bounded, exact service discovery (client) ---- */
+void bt_sdp_probe_init(struct bt_sdp_probe *p, const uint8_t uuid[16])
+{
+    if (!p) return;
+    memset(p, 0, sizeof(*p));
+    if (uuid) memcpy(p->uuid, uuid, 16);
+    else p->done = 1;
+}
+
+size_t bt_sdp_probe_build(struct bt_sdp_probe *p, uint16_t tid,
+                           uint8_t *out, size_t cap)
+{
+    size_t o = 5, i;
+    unsigned nonzero = 0;
+    if (!p || !out || p->waiting || p->done ||
+        p->rounds >= BT_SDP_PROBE_MAX_ROUNDS ||
+        p->continuation_len > sizeof(p->continuation) ||
+        cap < 35u + p->continuation_len)
+        return 0;
+    for (i = 0; i < 16; ++i) nonzero |= p->uuid[i];
+    if (!nonzero) return 0;
+    out[o++] = 0x35; out[o++] = 17; out[o++] = 0x1c;
+    memcpy(out + o, p->uuid, 16); o += 16;
+    put_be16(out + o, 512); o += 2;
+    /* ServiceClassIDList (0001) and ProtocolDescriptorList (0004). */
+    out[o++] = 0x35; out[o++] = 6;
+    out[o++] = 0x09; put_be16(out + o, 1); o += 2;
+    out[o++] = 0x09; put_be16(out + o, 4); o += 2;
+    out[o++] = (uint8_t)p->continuation_len;
+    memcpy(out + o, p->continuation, p->continuation_len);
+    o += p->continuation_len;
+    out[0] = SDP_SERVICE_SEARCH_ATTR_REQ;
+    put_be16(out + 1, tid);
+    put_be16(out + 3, (uint16_t)(o - 5));
+    p->tid = tid; p->waiting = 1; ++p->rounds;
+    return o;
+}
+
+static int probe_class(const struct elem *classes, const uint8_t uuid[16])
+{
+    size_t pos = 0;
+    int match = 0;
+    if (classes->type != 6 || !classes->len) return -1;
+    while (pos < classes->len) {
+        struct elem u;
+        size_t n = elem_read(classes->data + pos, classes->len - pos, &u);
+        if (!n || u.type != 3 || (u.len != 2 && u.len != 4 && u.len != 16))
+            return -1;
+        if (u.len == 16 && !memcmp(u.data, uuid, 16)) match = 1;
+        pos += n;
+    }
+    return match;
+}
+
+static int probe_short_uuid(const struct elem *e, uint16_t id)
+{
+    static const uint8_t base[12] = {0,0,0x10,0,0x80,0,0,0x80,0x5f,0x9b,0x34,0xfb};
+    if (e->type != 3) return 0;
+    if (e->len == 2) return get_be16(e->data) == id;
+    if (e->len == 4 || (e->len == 16 && !memcmp(e->data + 4, base, 12)))
+        return !get_be16(e->data) && get_be16(e->data + 2) == id;
+    return 0;
+}
+
+static int probe_protocols(const struct elem *list)
+{
+    size_t pos = 0;
+    int l2cap = 0, channel = 0;
+    if (list->type != 6) return -1;
+    while (pos < list->len) {
+        struct elem desc, u, ch;
+        size_t n = elem_read(list->data + pos, list->len - pos, &desc);
+        size_t un;
+        if (!n || desc.type != 6) return -1;
+        un = elem_read(desc.data, desc.len, &u);
+        if (!un || u.type != 3 || (u.len != 2 && u.len != 4 && u.len != 16))
+            return -1;
+        if (probe_short_uuid(&u, 0x0100)) l2cap = 1;
+        if (probe_short_uuid(&u, 0x0003)) {
+            size_t cn = elem_read(desc.data + un, desc.len - un, &ch);
+            if (!l2cap || !cn || cn != desc.len - un || ch.type != 1 ||
+                ch.len != 1 || ch.data[0] == 0 || ch.data[0] > 30 || channel)
+                return -1;
+            channel = ch.data[0];
+        }
+        pos += n;
+    }
+    return channel;
+}
+
+static int probe_records(const uint8_t *data, size_t len, const uint8_t uuid[16])
+{
+    struct elem records;
+    size_t n = elem_read(data, len, &records), pos = 0;
+    int found = 0;
+    if (!n || n != len || records.type != 6) return -1;
+    while (pos < records.len) {
+        struct elem record;
+        size_t rn = elem_read(records.data + pos, records.len - pos, &record), a = 0;
+        int clas = 0, channel = 0, seen_class = 0, seen_proto = 0;
+        if (!rn || record.type != 6) return -1;
+        while (a < record.len) {
+            struct elem id, val;
+            size_t in = elem_read(record.data + a, record.len - a, &id), vn;
+            uint16_t attr;
+            if (!in || id.type != 1 || id.len != 2) return -1;
+            a += in;
+            vn = elem_read(record.data + a, record.len - a, &val);
+            if (!vn) return -1;
+            a += vn;
+            attr = get_be16(id.data);
+            if (attr == 1) {
+                if (seen_class++) return -1;
+                clas = probe_class(&val, uuid);
+                if (clas < 0) return -1;
+            } else if (attr == 4) {
+                if (seen_proto++) return -1;
+                channel = probe_protocols(&val);
+                if (channel < 0) return -1;
+            }
+        }
+        if (clas && channel) {
+            if (found && found != channel) return -1; /* ambiguous */
+            found = channel;
+        }
+        pos += rn;
+    }
+    return found;
+}
+
+int bt_sdp_probe_feed(struct bt_sdp_probe *p, const uint8_t *rsp, size_t len)
+{
+    size_t bytes, token_at, token_len;
+    if (!p || !p->waiting || !rsp || len < 5) return BT_SDP_PROBE_ERROR;
+    if (get_be16(rsp + 1) != p->tid) return BT_SDP_PROBE_STALE;
+    p->waiting = 0;
+    if (rsp[0] != SDP_SERVICE_SEARCH_ATTR_RSP || len < 8 ||
+        get_be16(rsp + 3) != len - 5) goto bad;
+    bytes = get_be16(rsp + 5);
+    if (bytes > 512 || bytes > len - 8 ||
+        p->used > sizeof(p->attributes) || bytes > sizeof(p->attributes) - p->used)
+        goto bad;
+    token_at = 7 + bytes;
+    token_len = rsp[token_at];
+    if (token_len > sizeof(p->continuation) || token_len != len - token_at - 1)
+        goto bad;
+    if (token_len && (!bytes || p->rounds >= BT_SDP_PROBE_MAX_ROUNDS ||
+        (token_len == p->continuation_len &&
+         !memcmp(rsp + token_at + 1, p->continuation, token_len))))
+        goto bad;
+    memcpy(p->attributes + p->used, rsp + 7, bytes);
+    p->used += bytes;
+    if (token_len) {
+        memcpy(p->continuation, rsp + token_at + 1, token_len);
+        p->continuation_len = token_len;
+        return BT_SDP_PROBE_MORE;
+    }
+    p->done = 1;
+    return probe_records(p->attributes, p->used, p->uuid);
+bad:
+    p->done = 1;
+    return BT_SDP_PROBE_ERROR;
 }

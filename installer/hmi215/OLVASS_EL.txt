@@ -1,0 +1,34 @@
+BMW CIC MMI 0.2.15-alpha — HMI frissítés 0.2.14-ről
+==================================================
+
+CSAK a már működő 0.2.14-alpha pontos HMI-jére, CIC HIGH C1A.
+Nem teljes első telepítő, nem CarPlay kiadás. Kísérleti autós teszt.
+A GitHub-on ténylegesen lefordított új SH4 AAPlugin.so van benne;
+a régi 0.2.14 radio backend, firmware, BT kötés, titkos mag, XML,
+manifest, DSP, eredeti vezetékes runtime a CIC-en változatlan marad.
+
+1. Tiszta FAT32 pendrive gyökerébe csomagold ki az egész ZIP-et.
+   MMIMODE.TXT = INSTALL. Nem kell PREPARE vagy ELSO_MAG.
+2. Álló autó, stabil tápellátás; telefon és rádióadapter kihúzva.
+   Biztonságosan leválasztott pendrive a kesztyűtartó USB-portba.
+   Indítsd újra a CIC-et a script elindításához.
+3. Ne húzd ki és ne kapcsold le írás alatt. Sikeres frissítéskor
+   saját maga újraindítja a CIC-et. MMIMODE.TXT = DONE.
+   CICBOOT.TXT: INSTALLED=214, BACKUP=PASS, FLASH_READONLY=PASS,
+   INSTALL_RESULT=PASS, WRAPPER_EXIT=0, AUTO_REBOOT=REQUESTED.
+   A reboot kérés nem bizonyítja önmagában a tényleges újraindulást.
+4. A pendrive eltávolítása után rádióadapter vissza. A szokásos
+   Bluetooth/Wi-Fi párosítást nem kell törölni. Ellenőrizd az
+   automatikus csatlakozást, gyári hangforrást és a PDC utáni visszatérést.
+
+VISSZAÁLLÍTÁS: ugyanazon (vagy egy frissen kibontott) USB-n az
+MMIMODE.TXT tartalma ROLLBACK legyen. A CIC indításakor az eredeti
+0.2.14 HMI-t teszi vissza, a párosítást nem módosítja. Ismeretlen
+vagy sérült HMI, XML, runtime vagy rádió esetén az installer megáll;
+ilyenkor az eredeti 0.2.14 teljes helyreállító csomagot kell megőrizni.
+Hiba esetén ne ismételd vakon a telepítést; CICBOOT.TXT a visszajelzés.
+
+Az ELF összevetés PASS, nincs új import vagy relokációtípus.
+Az új bináris QNX/CIC futása és a natív HMI-interakció még nem igazolt.
+A gyári hangforrás nem ígér új Bluetooth A2DP képességet Combox nélküli
+autón. A meglévő mikrofon/beszédkorlátozások maradnak.

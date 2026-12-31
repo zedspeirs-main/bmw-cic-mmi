@@ -6,6 +6,7 @@
 typedef struct cic_opaque_file FILE;
 FILE *fopen(const char *,const char *);
 int fclose(FILE *);
+int rename(const char *,const char *);
 int fseek(FILE *,long,int);
 long ftell(FILE *);
 size_t fread(void *,size_t,size_t,FILE *);

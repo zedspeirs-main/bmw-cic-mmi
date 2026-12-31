@@ -1,0 +1,87 @@
+<?xml version='1.0' encoding='utf-8'?>
+<pluginApps>
+  <pluginApp applicationType="Multimedia" applicationWeight="0" text="Android Auto">
+    <actions>
+      <hmiAction id="3" target="10" />
+      <raAction id="181" />
+      <raAction id="185" />
+      <raAction id="187" />
+      <raAction id="189" />
+      <hmiAction id="203" target="210" />
+      <raAction id="211" />
+      <raAction id="204" />
+      <raAction id="191" />
+      <hmiAction id="194" target="260" />
+      <raAction id="193" />
+      <raAction id="195" />
+      <raAction id="196" />
+      <raAction id="197" />
+      <raAction id="198" />
+      <hmiAction id="199" target="280" />
+      <raAction id="200" />
+      <hmiAction id="201" target="260" />
+    </actions>
+    <models>
+      <raDataModel id="182" />
+      <raDataModel id="186" />
+      <raDataModel id="240" />
+      <raDataModel id="241" />
+      <raDataModel id="242" />
+      <raDataModel id="243" />
+      <raDataModel id="244" />
+      <raDataModel id="245" />
+      <raDataModel id="247" />
+      <raDataModel id="248" />
+      <raDataModel id="251" />
+      <raDataModel id="252" />
+      <raDataModel id="253" />
+      <raDataModel id="254" />
+      <raDataModel id="255" />
+      <raDataModel id="256" />
+      <raDataModel id="257" />
+      <raDataRequestModel id="230" modelType="vehicle.location" />
+      <raDataRequestModel id="231" modelType="mmi.language" />
+    </models>
+    <hmiStates>
+      <hmiState id="10" text="Android Auto">
+        <components>
+          <button id="11" action="181" text="Connect" model="240" />
+          <button id="15" action="187" text="Disconnect" model="241" />
+          <button id="12" action="185" text="Zoom Mode" model="242" />
+          <button id="16" action="189" text="Switch Audio" model="243" />
+          <button id="14" action="194" text="Saved phones" model="244" />
+          <button id="17" action="191" text="Autoconnect" model="245" />
+          <label id="13" text="Screen: " model="186" />
+        </components>
+      </hmiState>
+      <hmiState id="260" text="Saved phones">
+        <components>
+          <button id="261" action="193" text="Pair phone" model="247" />
+          <button id="262" action="195" text="Next saved phone" model="251" />
+          <button id="263" action="196" text="Use this phone" model="252" />
+          <button id="264" action="197" text="Automatic phone selection" model="253" />
+          <button id="265" action="199" text="Phone removal" model="257" />
+          <button id="266" action="3" text="Back" model="255" />
+          <label id="267" text="Phone selection" model="248" />
+        </components>
+      </hmiState>
+      <hmiState id="280" text="Phone removal">
+        <components>
+          <button id="281" action="198" text="Forget this phone" model="254" />
+          <button id="282" action="200" text="Forget all phones" model="256" />
+          <button id="283" action="201" text="Back" model="255" />
+          <label id="284" text="Phone selection" model="251" />
+          <label id="285" text="Status" model="248" />
+        </components>
+      </hmiState>
+      <terminalUI id="210" action="211" text="Auto">
+        <properties><property id="26" value="2,0,8" /></properties>
+        <components />
+      </terminalUI>
+    </hmiStates>
+    <events>
+      <actionEvent id="202" action="203" />
+      <actionEvent id="206" action="3" />
+    </events>
+  </pluginApp>
+</pluginApps>

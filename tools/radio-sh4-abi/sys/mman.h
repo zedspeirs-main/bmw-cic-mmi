@@ -6,6 +6,7 @@
 #define PROT_WRITE 0x200
 #define MAP_FAILED ((void *)-1)
 int shm_open(const char *,int,unsigned);
+int shm_unlink(const char *);
 void *mmap(void *,size_t,int,int,int,long);
 int munmap(void *,size_t);
 #endif

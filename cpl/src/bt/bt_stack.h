@@ -17,6 +17,7 @@
 #include "bt_sdp.h"
 
 struct bt_stack;
+#define BT_SAVED_SERVICE_MAX 8
 
 struct bt_stack_cfg {
     const char *local_name; /* e.g. car_name(), 1..31 ASCII */
@@ -29,6 +30,9 @@ struct bt_stack_cfg {
     /* Called if the active RFCOMM/ACL link drops unexpectedly. */
     void (*on_rfcomm_closed)(void *user, const char *peer_mac);
     void *user;
+    /* Explicit validated allowlist for generic service only. Zero retains single-peer ABI semantics. */
+    unsigned approved_count;
+    uint8_t approved_peers[BT_SAVED_SERVICE_MAX][6];
 };
 
 /* Starts the BT stack (loads firmware if fw_dir set, initializes HCI, starts
@@ -49,7 +53,10 @@ void bt_stack_bd_addr(const struct bt_stack *bt, uint8_t out[6]);
 
 /* Initiates an outgoing ACL + Auth + Encrypt + SDP + RFCOMM connection to the
  * most recently bonded phone (skipping any marked manually disconnected unless
- * force=1). Returns 0 if paging started, -1 if no eligible bonded phone or busy. */
+ * force=1 for the first attempt only). On failure, retries rotate through
+ * eligible bonded phones with backoff; manual disconnect flags are respected.
+ * Returns 0 if paging started, -1 if no eligible phone, busy, or send failed
+ * (a send failure schedules a retry). */
 int bt_stack_page_bonded(struct bt_stack *bt, int force);
 
 /* Drops the active RFCOMM/ACL connection (e.g. after AirPlay iAP2 tunnel is up). */

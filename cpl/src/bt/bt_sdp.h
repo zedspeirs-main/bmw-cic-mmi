@@ -46,4 +46,31 @@ size_t bt_sdp_client_build_iap2_req(uint16_t tid, uint8_t *out, size_t out_cap);
  * Returns channel (1..30), or -1 if not found / error. */
 int bt_sdp_client_parse_rfcomm_ch(const uint8_t *rsp, size_t rsp_len);
 
+/* Generic, bounded service discovery for projection selection. A positive
+ * result means the remote SDP record contains this exact service-class UUID
+ * AND a valid RFCOMM descriptor. It is not device identity or authentication.
+ * Build and feed are serialized by the caller. Only a positive channel is a
+ * match; absence/error/partial responses must not imply another platform. */
+#define BT_SDP_PROBE_MAX_BYTES 1024u
+#define BT_SDP_PROBE_MAX_ROUNDS 4u
+enum bt_sdp_probe_result {
+    BT_SDP_PROBE_NOT_FOUND = 0,
+    BT_SDP_PROBE_ERROR = -1,
+    BT_SDP_PROBE_MORE = -2,
+    BT_SDP_PROBE_STALE = -3
+};
+struct bt_sdp_probe {
+    uint8_t uuid[16];
+    uint8_t attributes[BT_SDP_PROBE_MAX_BYTES];
+    uint8_t continuation[16];
+    size_t used, continuation_len;
+    uint16_t tid;
+    unsigned rounds;
+    int waiting, done;
+};
+void bt_sdp_probe_init(struct bt_sdp_probe *p, const uint8_t uuid[16]);
+size_t bt_sdp_probe_build(struct bt_sdp_probe *p, uint16_t tid,
+                           uint8_t *out, size_t cap);
+int bt_sdp_probe_feed(struct bt_sdp_probe *p, const uint8_t *rsp, size_t len);
+
 #endif

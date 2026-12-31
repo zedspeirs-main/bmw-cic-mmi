@@ -110,7 +110,7 @@ static int mac_ok(const uint8_t *m,int wifi)
 }
 static int configure(struct cp_radio_cfg *c,int argc,char **argv,int fds[3])
 {
-    unsigned i,n;
+    unsigned i,n;int selected_mode=-1;
     if(argc!=12&&argc!=14)return -1;
     for(i=0;i<3;i++){
         if(integer(argv[i+1],65535,&n)||n<3)return -1;
@@ -118,11 +118,11 @@ static int configure(struct cp_radio_cfg *c,int argc,char **argv,int fds[3])
     }
     if(fds[0]==fds[1]||fds[0]==fds[2]||fds[1]==fds[2])return -1;
     if(!strcmp(argv[4],"paired")){
-        if(bt_pair_store_peer(argv[10],c->bt_peer))return -1;
+        if((selected_mode=bt_pair_store_target(argv[10],c->bt_peer))<0)return -1;
     }else if(decode(argv[4],c->bt_peer,6,':')||!mac_ok(c->bt_peer,0))return -1;
     if(!strcmp(argv[5],"auto")){
         if(strcmp(argv[4],"paired"))return -1;
-        c->ephemeral_wifi=1;
+        c->ephemeral_wifi=1;c->saved_bt=selected_mode==0;
     }else if(decode(argv[5],c->wifi_peer,6,':')||!mac_ok(c->wifi_peer,1))return -1;
     if(decode(argv[6],c->service.uuid,16,0)||integer(argv[7],30,&n)||!n)return -1;
     c->service.channel=(uint8_t)n;
@@ -182,7 +182,9 @@ int main(int argc,char **argv)
     if(argc==14){lock=radio_lock_open(argv[13],1);if(lock<0)goto done;}
     if(!strcmp(argv[4],"paired")){
         uint8_t selected[6];
-        if(bt_pair_store_peer(c.bt.state_dir,selected)||memcmp(selected,c.bt_peer,6))goto done;
+        int mode=bt_pair_store_target(c.bt.state_dir,selected);
+        if(mode<0||memcmp(selected,c.bt_peer,6)||
+           (c.ephemeral_wifi&&c.saved_bt!=(mode==0)))goto done;
     }
     phase=46;radio_trace(RADIO_TRACE_P,phase,0);
     if(cancelled()||entropy_fill(&pool,&io[2]))goto done;

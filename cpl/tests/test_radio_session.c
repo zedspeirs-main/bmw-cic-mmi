@@ -85,7 +85,7 @@ const uint8_t *cp_wireless_bssid(const struct cp_wireless *w) { assert(w==&ap); 
 int bt_sdp_service_valid(const struct bt_sdp_service *s) { return s->channel==5; }
 struct bt_stack *bt_stack_start_service(struct bt_hci_usb *u,const struct bt_stack_cfg *c,
                        const struct bt_sdp_service *service,const uint8_t peer[6])
-{ assert(u && listener_live && service->channel==5 && peer[0]==1);
+{ assert(u && listener_live && service->channel==5 && (peer[0]==1||peer[0]==3));
   if(fail_at==3){return NULL;} bc=*c; bt_live=1;
 #ifdef CP_RADIO_DAEMON_TEST
   bc.on_rfcomm_ready(bc.user,&stream,"01:00:00:00:00:00");
@@ -242,6 +242,41 @@ int main(void)
                  else ac.on_sta_disconnected(ac.user,wifi_mac,1);}
             assert(cp_radio_step(s,4)==-1&&cp_radio_failure(s)==CP_RADIO_REVOKED);
             closed(fd);cp_radio_stop(s);
+        }
+        /* Most recent bond remains the compatibility selector; older saved
+         * phone can authenticate first in explicitly enabled multi-peer mode. */
+        { struct bt_pair_bond older=bond;
+          older.peer[0]=3;assert(!bt_pair_store_enroll(dir,&older));
+          assert(!bt_pair_store_enroll(dir,&bond));c.saved_bt=1;
+          assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+          s=cp_radio_start((void *)1,(void *)2,&c,fd[0],0);assert(s&&bc.approved_count==2);
+          bc.on_rfcomm_ready(bc.user,&stream,"03:00:00:00:00:00");
+          {struct cp_radio_handoff h;assert(cp_radio_take_handoff(s,&h,1)==1);memset(&h,0,sizeof h);}
+          cp_radio_stop(s);closed(fd);
+          assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+          s=cp_radio_start((void *)1,(void *)2,&c,fd[0],0);assert(s);
+          bc.on_rfcomm_ready(bc.user,&stream,"09:00:00:00:00:00");
+          assert(cp_radio_step(s,1)==-1&&cp_radio_failure(s)==CP_RADIO_REVOKED);
+          closed(fd);cp_radio_stop(s);
+          /* Manual selection of older phone must not admit a different saved phone,
+           * nor accept a stale all-peer request issued before the selection. */
+          assert(!bt_pair_store_set_preference(dir,older.peer));
+          memcpy(c.bt_peer,older.peer,6);
+          assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+          assert(!cp_radio_start((void *)1,(void *)2,&c,fd[0],0));
+          close(fd[0]);close(fd[1]);
+          c.saved_bt=0;
+          assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+          s=cp_radio_start((void *)1,(void *)2,&c,fd[0],0);assert(s&&bc.approved_count==0);
+          bc.on_rfcomm_ready(bc.user,&stream,"01:00:00:00:00:00");
+          assert(cp_radio_step(s,1)==-1&&cp_radio_failure(s)==CP_RADIO_REVOKED);
+          closed(fd);cp_radio_stop(s);
+          assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fd));
+          s=cp_radio_start((void *)1,(void *)2,&c,fd[0],0);assert(s);
+          bc.on_rfcomm_ready(bc.user,&stream,"03:00:00:00:00:00");
+          {struct cp_radio_handoff h;assert(cp_radio_take_handoff(s,&h,1)==1);memset(&h,0,sizeof h);}
+          cp_radio_stop(s);closed(fd);
+          assert(!bt_pair_store_set_preference(dir,NULL));
         }
         snprintf(path,sizeof(path),"%s/bt_bonds.txt",dir);unlink(path);rmdir(dir);
     }

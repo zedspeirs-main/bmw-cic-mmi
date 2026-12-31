@@ -1,0 +1,124 @@
+name: Experimental SH4 native phone-manager build
+
+# SDK-free native SH4 link and symbol comparison using the approved field
+# ABI metadata. No field ELF is uploaded. Artifacts remain experimental.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/carplay-radio-lease]
+    paths:
+      - 'aa/src/plugin/**'
+      - 'aa/tools/build_sdk_free.py'
+      - 'aa/src/libcicaa/**'
+      - 'aa/src/common/**'
+      - 'cpl/src/**'
+      - 'shared/**'
+      - 'supervisor/**'
+      - 'tools/**'
+      - 'installer/**'
+      - '.github/workflows/native-sh4-phone-manager.yml'
+permissions:
+  contents: read
+
+jobs:
+  native-sh4:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [aa-hmi, aa-backend, radio-processes]
+    steps:
+      - name: Install SH4 cross compiler
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates python3 gcc-sh4-linux-gnu g++-sh4-linux-gnu binutils-sh4-linux-gnu binutils
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Trust only this runner checkout
+        # Container root and checkout owner differ, including the HMI job.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Fetch pinned sources
+        if: matrix.component != 'aa-hmi'
+        run: |
+          git submodule update --init --depth 1 aa/third_party/mbedtls
+          if [ "${{ matrix.component }}" = radio-processes ]; then
+            git submodule update --init --depth 1 cpl/third_party/lwip
+          fi
+      - name: Check field ABI metadata
+        if: matrix.component != 'aa-hmi'
+        run: |
+          python3 tools/test_field_abi_profile.py
+          python3 tools/test_check_cic_imports.py
+          python3 tools/test_check_libcicaa_abi.py
+      - name: Compile matched Android Auto HMI
+        if: matrix.component == 'aa-hmi'
+        run: |
+          python3 aa/tools/build_sdk_free.py --experimental --alpha-hungarian --auto-transport --compat-hmi --phone-manager --out native-out
+      - name: Compile matched Android Auto backend
+        if: matrix.component == 'aa-backend'
+        run: |
+          python3 tools/build_aa_backend_sh4.py --phone-manager \
+              --abi-profile tools/abi-profiles/cic-high-c1a.json --out native-out
+      - name: Compile radio provider, supervisor and pairing helper
+        if: matrix.component == 'radio-processes'
+        run: |
+          python3 tools/build_radio_process_sh4.py \
+              --abi-profile tools/abi-profiles/cic-high-c1a.json --out native-out
+      - name: Record source commit and status
+        run: |
+          git rev-parse HEAD > native-out/SOURCE-COMMIT.txt
+          printf '%s\n' 'EXPERIMENTAL SH4 LINK: NOT FOR INSTALLATION. Field symbol metadata only; target runtime and provider verification pending.' > native-out/NOT-FOR-INSTALLATION.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-sh4-${{ matrix.component }}-not-for-installation
+          path: native-out/
+          if-no-files-found: error
+          retention-days: 7
+
+  matched-review:
+    needs: native-sh4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-sh4-aa-hmi-not-for-installation
+          path: candidate-inputs/aa-hmi
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-sh4-aa-backend-not-for-installation
+          path: candidate-inputs/aa-backend
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-sh4-radio-processes-not-for-installation
+          path: candidate-inputs/radio-processes
+      - name: Verify same-commit candidate and assemble review bundle
+        run: |
+          sh -n installer/upgrade-r4-aa.sh
+          python3 tools/test_upgrade_r4_aa.py
+          python3 tools/test_assemble_matched_aa_candidate.py
+          python3 tools/test_prepare_r4_aa_upgrade.py
+          python3 tools/test_r4_native_abi.py
+          python3 tools/test_r4_aa_preflight.py
+          cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_legacy_transport.c -o /tmp/bmws-aa-legacy
+          /tmp/bmws-aa-legacy
+          cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_gps_latest.c -o /tmp/bmws-aa-gps
+          /tmp/bmws-aa-gps
+          python3 tools/assemble_matched_aa_candidate.py --inputs candidate-inputs --commit "$(git rev-parse HEAD)" --out BMWS-AA-MATCHED-REVIEW.zip
+      - name: Compare actual ELF files against the working R4 ABI
+        run: |
+          python3 tools/check_r4_native_abi.py --review BMWS-AA-MATCHED-REVIEW.zip --commit "$(git rev-parse HEAD)" --out R4-NATIVE-ABI-REVIEW.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BMWS-AA-matched-review-not-for-installation
+          path: |
+            BMWS-AA-MATCHED-REVIEW.zip
+            R4-NATIVE-ABI-REVIEW.json
+          if-no-files-found: error
+          retention-days: 7

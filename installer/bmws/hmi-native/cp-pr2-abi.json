@@ -1,0 +1,85 @@
+{
+  "reference": "upstream 2026.12.19-pr2 CPPlugin.so",
+  "reference_sha256": "2f2237fa908c85ce778509026be166b193db5854b71cc3daf6bc0b25b3ce02fc",
+  "upstream_commit": "63fe5dd98dd4b8541e465d3bde2a0494231d7f43",
+  "providers": {
+    "libCoreFramework.A.so": [
+      "_ZN3bmw11BasicStringIcEC1EPKc",
+      "_ZN3bmw11BasicStringIcED1Ev",
+      "_ZNK3bmw3MapIjNS_7VariantEE10getAssocAtERKjRj",
+      "_ZNK3bmw7Variant4typeEv"
+    ],
+    "libAppFramework.A.so": [
+      "_ZN3bmw9PluginApp10addHandlerEjRKNS_8DelegateIbRKNS_6ParcelEvvvEE",
+      "_ZN3bmw9PluginApp10addHandlerEjjRKNS_8DelegateIbRKNS_6ParcelEvvvEE",
+      "_ZN3bmw9PluginApp11updateModelEjPKc",
+      "_ZN3bmw9PluginApp12triggerEventEj",
+      "_ZN3bmw9PluginAppC1ERNS_11IDispatcherENS_11BasicStringIcEERKNS_6BundleES7_"
+    ],
+    "libecpp-ne.so.4": [
+      "_Znwj"
+    ],
+    "libc.so.2": [
+      "__get_errno_ptr",
+      "access",
+      "clock_gettime",
+      "close",
+      "devctl",
+      "dlopen",
+      "dlsym",
+      "fsync",
+      "memset",
+      "mkdir",
+      "nanosleep",
+      "open",
+      "pthread_create",
+      "pthread_detach",
+      "pthread_mutex_init",
+      "pthread_mutex_lock",
+      "pthread_mutex_unlock",
+      "pthread_self",
+      "read",
+      "sleep",
+      "spawnl",
+      "stat",
+      "unlink",
+      "waitpid",
+      "write"
+    ]
+  },
+  "dynamic_tags": [
+    "HASH",
+    "JMPREL",
+    "NEEDED",
+    "NULL",
+    "PLTGOT",
+    "PLTREL",
+    "PLTRELSZ",
+    "RELA",
+    "RELAENT",
+    "RELASZ",
+    "SONAME",
+    "STRSZ",
+    "STRTAB",
+    "SYMENT",
+    "SYMTAB"
+  ],
+  "relocations": [
+    "R_SH_DIR32",
+    "R_SH_GLOB_DAT",
+    "R_SH_JMP_SLOT"
+  ],
+  "additional_field_proven_relocations": [
+    "R_SH_RELATIVE"
+  ],
+  "reference_flags": 3,
+  "candidate_flags": 9,
+  "load_alignments": [
+    4096
+  ],
+  "exports": [
+    "cpl_create",
+    "cpl_destroy",
+    "pluginAppInfo"
+  ]
+}

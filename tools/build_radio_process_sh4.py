@@ -12,21 +12,21 @@ import tempfile
 from build_radio_sh4 import (ROOT,C,ABI,ALLOWED,USB_LIBC,USB_IMPORTS,ENGINE_LIBC,run,symbols)
 from build_radio_service import provider_sources,SUPERVISOR,PAIR
 from check_cic_imports import info,audit
+from field_abi_profile import inputs,add_args,candidate_audit
 
 SOCKET_IMPORTS={"socketpair","getpeername","getsockopt","send","recv"}
 POSIX_IMPORTS={"_exit","_init_libc","open","close","read","write","fcntl",
                "poll","stat64","lstat64","fstat64","geteuid","access","mkstemp",
-               "fchmod","fsync","link","unlink","sigaction","sigemptyset",
+               "fchmod","fsync","link","unlink","rename","sigaction","sigemptyset",
                "sigaddset","sigprocmask","signal","kill","waitpid","fork","execv",
                "pipe","sysconf","lseek","strcpy","strrchr","isatty","tcflush","__divdi3","__moddi3","__umoddi3"}
 def build(a):
     if a.out.exists():raise ValueError("use a new output directory")
-    libc=info(a.libc)
-    baseline=info(a.baseline)
-    if libc["sha256"]!="37cd08bc4322996713f71204eb4fa031bc55fcebf06aa45a94625700b72519f5":
-        raise ValueError("unrecognized target libc")
-    if baseline["sha256"]!="11a37ce29df5e09a25a40422cb7e63c7e04583d74f0e8669183918800c7fbbaa":
-        raise ValueError("unrecognized field AA baseline")
+    if a.compile_only:
+        if a.libc or a.baseline or a.abi_profile or a.socket_lib or a.usb_lib:
+            raise ValueError("compile-only mode does not consume ABI inputs")
+    else:
+        libc,baseline,abi_source=inputs(a,False)
     inc=run(a.cc,"-print-file-name=include").strip()
     flags=["-m4","-ml","-Wa,--isa=sh4","-std=c99","-Os","-fPIC","-mdiv=call-div1",
            "-ffreestanding","-fno-builtin","-fno-stack-protector","-fno-unwind-tables",
@@ -62,6 +62,9 @@ def build(a):
             combined=w/"combined.o"
             run(a.prefix+"ld","-EL","-r","-o",combined,*objs)
             required=symbols(a.prefix,combined)-{"_GLOBAL_OFFSET_TABLE_"}
+            if a.compile_only:
+                result[name]={"imports_unvalidated":sorted(required),"sources":len(sources)}
+                continue
             allowed=ALLOWED|USB_LIBC|ENGINE_LIBC|USB_IMPORTS|SOCKET_IMPORTS|POSIX_IMPORTS
             if required-allowed:raise ValueError(f"{name}: unexpected imports {sorted(required-allowed)}")
             groups={"libc.so.2":required-USB_IMPORTS-SOCKET_IMPORTS,
@@ -100,11 +103,11 @@ def build(a):
                 raise ValueError(f"{name}: unsupported relocations {sorted(relocs)}")
             syms=symbols(a.prefix,exe,False,False)
             expected=({"cp_radio_start","cp_radio_ipc_attach","cp_projection_listener_open",
-                       "rtl8821c_start_ap","bt_stack_start_service","lwip_socket"} if name.endswith("provider") else ({"main","bt_pair_run","bt_pair_store_new"} if name.endswith("pair") else {"main"}))
+                       "rtl8821c_start_ap","bt_stack_start_service","lwip_socket"} if name.endswith("provider") else ({"main","bt_pair_run","bt_pair_store_enroll"} if name.endswith("pair") else {"main"}))
             if not expected<=syms:raise ValueError("missing program implementation")
             if {"cicplay_start","cp_ctrl_start"}&syms:raise ValueError("legacy radio owner linked")
-            libs=[a.libc]+[p for p in (a.socket_lib,a.usb_lib) if p]
-            ar=audit(exe,libs)
+            libs=[p for p in (a.socket_lib,a.usb_lib) if p]
+            ar=candidate_audit(exe,libc,a)
             # If a supplied provider cannot resolve imports, fail the build.
             if any(info(p)["soname"] not in groups for p in libs):raise ValueError("unexpected provider SONAME")
             for p in libs:
@@ -112,14 +115,21 @@ def build(a):
                 if groups[lib["soname"]]-lib["exports"]:raise ValueError("supplied provider lacks imports")
             result[name]={"size":len(raw),"sha256":d["sha256"],"sources":len(sources),
                           "imports":{k:sorted(v) for k,v in groups.items()},
-                          "target_libc_audit_passed":True,"target_full_audit_passed":ar["passed"],
+                          "target_libc_audit_passed":abi_source=="ACTUAL_FIELD_ELF","libc_symbol_check_passed":True,"target_full_audit_passed":ar["passed"] and abi_source=="ACTUAL_FIELD_ELF",
                           "missing_provider_libraries":ar["missing_libraries"],
                           "relocations":sorted(relocs)}
         a.out.mkdir(parents=True)
+        if a.compile_only:
+            for name in programs:
+                (a.out/(name+".o")).write_bytes((t/name/"combined.o").read_bytes())
+            (a.out/"object-report.json").write_text(json.dumps({
+                "status":"RELOCATABLE_OBJECT_ONLY_NOT_FOR_INSTALLATION","target_runtime_verified":False,
+                "programs":result},indent=2)+"\n")
+            return
         for name in programs:
             p=t/(name+".experimental");(a.out/p.name).write_bytes(p.read_bytes())
         report={"status":"EXPERIMENTAL_NOT_FOR_DEPLOYMENT","target_runtime_verified":False,
-                "libc_sha256":libc["sha256"],"programs":result}
+                "libc_sha256":libc["sha256"],"abi_source":abi_source,"programs":result}
         (a.out/"abi-report.json").write_text(json.dumps(report,indent=2)+"\n")
         print(json.dumps(report,indent=2))
 
@@ -127,8 +137,8 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cc",default="sh4-linux-gnu-gcc")
     p.add_argument("--prefix",default="sh4-linux-gnu-")
-    p.add_argument("--libc",type=Path,required=True)
-    p.add_argument("--baseline",type=Path,required=True)
+    add_args(p)
+    p.add_argument("--compile-only",action="store_true",help="emit relocatable SH4 objects, not executables")
     p.add_argument("--mbedtls",type=Path,default=ROOT/"aa/third_party/mbedtls")
     p.add_argument("--socket-lib",type=Path)
     p.add_argument("--usb-lib",type=Path)

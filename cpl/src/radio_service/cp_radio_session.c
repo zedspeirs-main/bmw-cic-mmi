@@ -2,6 +2,9 @@
 #include "cp_projection_listener.h"
 #include "cp_local_byte_io.h"
 #include "bt_pair_store.h"
+#if BT_PAIR_MAX_SAVED != BT_SAVED_SERVICE_MAX
+#error Saved peer capacity mismatch
+#endif
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +25,8 @@ struct cp_radio_session {
     void *random_user;
     uint8_t wifi_peer[6], client_ip[4];
     char bt_peer[18];
+    char saved_peer[BT_PAIR_MAX_SAVED][18];
+    int saved_count;
     int fd, revoked, sta, bt_live, exposed, ephemeral_wifi, wifi_bound;
     unsigned port, admission_ms, idle_ms, stall_ms;
     uint32_t started;
@@ -60,13 +65,21 @@ static void sta_down(void *u, const uint8_t mac[6], int why)
     }
     pthread_mutex_unlock(&s->lock);
 }
+static int peer_allowed(struct cp_radio_session *s,const char *mac)
+{
+    int i;
+    if(!mac)return 0;
+    if(!s->saved_count)return !strcmp(mac,s->bt_peer);
+    for(i=0;i<s->saved_count;i++)if(!strcmp(mac,s->saved_peer[i]))return 1;
+    return 0;
+}
 static void bt_up(void *u, struct cp_stream *stream, const char *mac)
 {
     struct cp_radio_session *s = u;
     pthread_mutex_lock(&s->lock);
     if (!stream || !stream->read || !stream->write || !mac ||
-        strcmp(mac,s->bt_peer) || s->stream) s->revoked = 1;
-    else { s->stream = stream; s->bt_live = 1; }
+        !peer_allowed(s,mac) || s->stream) s->revoked = 1;
+    else { snprintf(s->bt_peer,sizeof s->bt_peer,"%s",mac); s->stream = stream; s->bt_live = 1; }
     pthread_mutex_unlock(&s->lock);
 }
 static void bt_down(void *u, const char *mac)
@@ -115,6 +128,7 @@ struct cp_radio_session *cp_radio_start(struct rtl_usb *wifi, struct bt_hci_usb 
     struct cp_radio_session *s;
     struct cp_wireless_ap_cfg ap;
     struct bt_stack_cfg b;
+    uint8_t peers[BT_PAIR_MAX_SAVED][6];int count=0,i;
     if (!wifi || !bt || !c || !c->ap.random || !c->bt.local_name ||
         !c->bt.state_dir || (c->ephemeral_wifi!=0&&c->ephemeral_wifi!=1) ||
         (!c->ephemeral_wifi && !mac_valid(c->wifi_peer)) ||
@@ -127,7 +141,11 @@ struct cp_radio_session *cp_radio_start(struct rtl_usb *wifi, struct bt_hci_usb 
         !c->stall_ms || c->stall_ms > 60000) return NULL;
     if(c->ephemeral_wifi){
         uint8_t selected[6];
-        if(bt_pair_store_peer(c->bt.state_dir,selected)||memcmp(selected,c->bt_peer,6))return NULL;
+        int mode=bt_pair_store_target(c->bt.state_dir,selected);
+        if(mode<0||memcmp(selected,c->bt_peer,6)||(mode==1&&c->saved_bt))return NULL;
+    }
+    if(c->saved_bt){
+        if(!c->ephemeral_wifi||(count=bt_pair_store_peers(c->bt.state_dir,peers))<=0)return NULL;
     }
     s = calloc(1,sizeof(*s));
     if (!s) return NULL;
@@ -142,6 +160,9 @@ struct cp_radio_session *cp_radio_start(struct rtl_usb *wifi, struct bt_hci_usb 
     memcpy(s->client_ip,c->ap.profile.subnet,3); s->client_ip[3] = 2;
     snprintf(s->bt_peer,sizeof(s->bt_peer),"%02X:%02X:%02X:%02X:%02X:%02X",
              c->bt_peer[0],c->bt_peer[1],c->bt_peer[2],c->bt_peer[3],c->bt_peer[4],c->bt_peer[5]);
+    s->saved_count=count;
+    for(i=0;i<count;i++)snprintf(s->saved_peer[i],18,"%02X:%02X:%02X:%02X:%02X:%02X",
+        peers[i][0],peers[i][1],peers[i][2],peers[i][3],peers[i][4],peers[i][5]);
     ap = c->ap; ap.user = s; ap.random = random_bytes;
     ap.on_sta_authorized = sta_up; ap.on_sta_disconnected = sta_down;
     s->ap = cp_wireless_start_ap(wifi,&ap);
@@ -150,6 +171,8 @@ struct cp_radio_session *cp_radio_start(struct rtl_usb *wifi, struct bt_hci_usb 
                     s->client_ip,s->port,authorize,s);
     if (!s->listener) goto fail;
     b = c->bt; b.user = s; b.on_rfcomm_ready = bt_up; b.on_rfcomm_closed = bt_down;
+    b.approved_count=(unsigned)count;
+    for(i=0;i<count;i++)memcpy(b.approved_peers[i],peers[i],6);
     s->bt = bt_stack_start_service(bt,&b,&c->service,c->bt_peer);
     if (!s->bt) goto fail;
     s->fd = fd;
