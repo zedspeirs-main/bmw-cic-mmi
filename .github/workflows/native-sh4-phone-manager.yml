@@ -108,6 +108,8 @@ jobs:
           python3 tools/test_r4_aa_preflight.py
           cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_legacy_transport.c -o /tmp/bmws-aa-legacy
           /tmp/bmws-aa-legacy
+          cc -std=c99 -Wall -Wextra -Werror -pedantic aa/tests/test_aa_gps_latest.c -o /tmp/bmws-aa-gps
+          /tmp/bmws-aa-gps
           python3 tools/assemble_matched_aa_candidate.py --inputs candidate-inputs --commit "$(git rev-parse HEAD)" --out BMWS-AA-MATCHED-REVIEW.zip
       - name: Compare actual ELF files against the working R4 ABI
         run: |

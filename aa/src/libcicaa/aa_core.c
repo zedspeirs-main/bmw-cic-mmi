@@ -20,6 +20,7 @@
 #include "aa_core.h"
 #include "aa_video.h"
 #include "aap_paths.h"
+#include "aa_gps_latest.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/ctr_drbg.h"
@@ -219,12 +220,19 @@ extern int cicaa_entropy(void *d, unsigned char *o, size_t n, size_t *olen);
 static pthread_mutex_t g_inmu = PTHREAD_MUTEX_INITIALIZER;
 static struct { int kind, code, val; } g_inq[32];
 static unsigned g_inw, g_inr;
+static aa_gps_latest g_gps;
+static unsigned long long mono_us(void);
 static volatile int g_proj = 1;        /* 1 projected (AA on screen), 0 native */
 static volatile int g_proj_req;        /* 1 = plugin asks projection back */
 int cicaa_input(int kind, int code, int value)
 {
     int ok = 0;
     pthread_mutex_lock(&g_inmu);
+    if (kind == CICAA_IN_LOCATION) {
+        aa_gps_put(&g_gps, code, value, mono_us());
+        pthread_mutex_unlock(&g_inmu);
+        return 0;
+    }
     if (g_inw - g_inr < 32) { unsigned i = g_inw++ % 32; g_inq[i].kind = kind; g_inq[i].code = code; g_inq[i].val = value; ok = 1; }
     pthread_mutex_unlock(&g_inmu);
     return ok ? 0 : -1;
@@ -249,7 +257,8 @@ static void pb_s32(pb_t *p, int f, int v)          /* int32 varint, negative = 1
 }
 static unsigned long long mono_us(void)
 {
-    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
     return (unsigned long long)t.tv_sec * 1000000ULL + (unsigned long long)t.tv_nsec / 1000ULL;
 }
 static void input_drain(aa_t *a);
@@ -447,28 +456,6 @@ static void input_drain(aa_t *a)
             a->lg("V58 disconnect: SHUTDOWN_REQUEST sent");
             continue;
         }
-        if (kind == CICAA_IN_LOCATION) {
-            /* V61: CIC position from the plugin (RHMI data model vehicle.location, text
-               "lat,lon" in CIC units: 2^32 = 360 degrees) -> SensorEvent{1 LocationData{
-               1 timestamp, 2 latitude_e7, 3 longitude_e7, 4 accuracy_e3}} on the sensor
-               channel. e7 = raw * 360e7 / 2^32 = (raw * 1.8e9) >> 31. Accuracy is reported
-               as 10 m. Only sent once video runs (the session is fully up). The plugin
-               delivers about one position per second. Car test: AA navigation followed the
-               car smoothly, also in tunnels and an underground car park. */
-            static unsigned gps_sent;
-            int lat_e7 = (int)(((long long)code * 1800000000LL) >> 31);
-            int lon_e7 = (int)(((long long)val * 1800000000LL) >> 31);
-            if (!a->vframes || g_gps_off) continue;
-            memset(&ev, 0, sizeof ev); memset(&item, 0, sizeof item);
-            ts = mono_us();
-            pb_u(&item, 1, (unsigned long)(ts & 0xffffffffUL));
-            pb_s32(&item, 2, lat_e7); pb_s32(&item, 3, lon_e7); pb_u(&item, 4, 10000);
-            pb_msg(&ev, 1, &item);
-            send_msg(a, CH_SENSOR, 0, SENSOR_EVENT, ev.b, ev.n);
-            if (++gps_sent == 1 || !(gps_sent & 63))
-                a->lg("V61 GPS -> phone #%u lat_e7=%d lon_e7=%d", gps_sent, lat_e7, lon_e7);
-            continue;
-        }
         memset(&ev, 0, sizeof ev); memset(&outer, 0, sizeof outer); memset(&item, 0, sizeof item);
         ts = mono_us();
         pb_var(&ev, (1UL << 3)); pb_var(&ev, (unsigned long)(ts & 0xffffffffUL));   /* 32-bit us, wraps after 71 min */
@@ -477,6 +464,25 @@ static void input_drain(aa_t *a)
         else { pb_s32(&item, 2, val); pb_msg(&outer, 1, &item); pb_msg(&ev, 6, &outer); }
         send_msg(a, CH_INPUT, 0, 0x8001, ev.b, ev.n);
         a->lg("V49 input kind=%d code=%d val=%d", kind, code, val);
+    }
+    /* GPS is independent of the iDrive queue. Never replay a backlog of old fixes.
+       Preserve the existing wire format until timestamp semantics are verified. */
+    {
+        aa_gps_sample fix;
+        int ready;
+        pthread_mutex_lock(&g_inmu);
+        ready = g_gps.newest.pending && aa_gps_take(&g_gps, mono_us(), &fix);
+        pthread_mutex_unlock(&g_inmu);
+        if (ready && a->vframes && !g_gps_off) {
+            pb_t ev, item;
+            int lat_e7 = (int)(((long long)fix.lat * 1800000000LL) >> 31);
+            int lon_e7 = (int)(((long long)fix.lon * 1800000000LL) >> 31);
+            memset(&ev, 0, sizeof ev); memset(&item, 0, sizeof item);
+            pb_u(&item, 1, (unsigned long)(fix.captured & 0xffffffffUL));
+            pb_s32(&item, 2, lat_e7); pb_s32(&item, 3, lon_e7); pb_u(&item, 4, 10000);
+            pb_msg(&ev, 1, &item);
+            send_msg(a, CH_SENSOR, 0, SENSOR_EVENT, ev.b, ev.n);
+        }
     }
     {   /* IDR request of a (re)attached cicaalive: answered here, every <= 100 ms. 1.0 only
            checked it in on_video(), i.e. when the phone sent a frame - which it does not do
@@ -654,10 +660,14 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
     mbedtls_ssl_context ssl;
     unsigned char body[8];
     int stage = 0, rc, i, idle = 0;
+    unsigned long last_video_status = 0;
+    unsigned long last_perf_frames = 0;
+    unsigned long long perf_start = 0, perf_prev = 0, perf_max_gap = 0;
     char e[100];
 
     aa_projection_phase_set(MMI_LINK);
     memset(a, 0, sizeof *a);
+    pthread_mutex_lock(&g_inmu); memset(&g_gps, 0, sizeof g_gps); pthread_mutex_unlock(&g_inmu);
     audio_reset();
     a->t = t; a->lg = lg; a->vfd = -1; a->cfd = -1;
     mbedtls_entropy_init(&ent); mbedtls_ctr_drbg_init(&rng);
@@ -762,6 +772,30 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
     g_proj = 1; g_proj_req = 0;
     for (i = 0; idle < 3000; ++i) {
         int r;
+        /* Sparse, coordinate-free telemetry. Loop gaps include blocking I/O,
+           scheduling and decoding/dispatch work; they are not CPU usage. */
+        if (stage >= 7) {
+            unsigned long long now = mono_us();
+            if (now && (!perf_prev || now < perf_prev)) {
+                perf_start = perf_prev = now;
+                perf_max_gap = 0;
+                last_perf_frames = a->vframes;
+            } else if (now) {
+                unsigned long long gap = now - perf_prev;
+                perf_prev = now;
+                if (gap > perf_max_gap) perf_max_gap = gap;
+                if (now - perf_start >= 10000000ULL) {
+                    unsigned replaced, expired, invalid;
+                    pthread_mutex_lock(&g_inmu);
+                    replaced = g_gps.replaced; expired = g_gps.expired; invalid = g_gps.invalid;
+                    pthread_mutex_unlock(&g_inmu);
+                    lg("BMWS PERF frames=%lu max_loop_gap_ms=%lu gps_replaced=%u gps_expired=%u gps_invalid=%u",
+                       a->vframes - last_perf_frames, (unsigned long)(perf_max_gap / 1000ULL),
+                       replaced, expired, invalid);
+                    perf_start = now; perf_max_gap = 0; last_perf_frames = a->vframes;
+                }
+            }
+        }
         if (av_failed()) { snprintf(summary,sn,"V13 video backend failure (see log)"); break; }
         input_drain(a);
         r = read_msg(a, 20);
@@ -773,7 +807,7 @@ int aa_session(aa_transport_t *t, const aa_pki_t *pki, aa_log_fn lg, aa_status_f
             if (dispatch(a, &stage, summary, sn)) break;
             if (stage != previous) aa_projection_phase_set(mmi_aa_phase(stage));
         }
-        if (stage >= 7 && a->vframes % 60 == 0) {
+        if (stage >= 7 && aa_video_status_due(a->vframes, &last_video_status)) {
             char m[96];
             snprintf(m, sizeof m, "AA: video %lu frames %lu KB", a->vframes, a->vbytes / 1024);
             st(m);
@@ -784,6 +818,14 @@ out:
 #ifdef CICAA_EXPERIMENTAL_RADIO
     pthread_mutex_lock(&g_inmu);g_inr=g_inw;pthread_mutex_unlock(&g_inmu);
 #endif
+    {
+        unsigned replaced, expired, invalid;
+        pthread_mutex_lock(&g_inmu);
+        replaced = g_gps.replaced; expired = g_gps.expired; invalid = g_gps.invalid;
+        memset(&g_gps, 0, sizeof g_gps);
+        pthread_mutex_unlock(&g_inmu);
+        lg("BMWS GPS quality replaced=%u expired=%u invalid=%u", replaced, expired, invalid);
+    }
     mic_session_end();
     audio_close();
     av_close();
